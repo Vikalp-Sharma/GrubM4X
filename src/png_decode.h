@@ -48,9 +48,13 @@ static inline void gm4x_bs_align(gm4x_bitstream_t *bs) {
     bs->bitcnt -= drop;
 }
 
+#define GM4X_FAST_BITS 10
+#define GM4X_FAST_SIZE (1 << GM4X_FAST_BITS)
+
 typedef struct {
     uint16_t count[16];
     uint16_t symbol[288];
+    uint16_t fast[GM4X_FAST_SIZE]; /* (len << 9) | sym, or 0 if > GM4X_FAST_BITS */
 } gm4x_huff_t;
 
 static int gm4x_build_huff(gm4x_huff_t *h, const uint8_t *lengths, int num_syms) {
@@ -61,20 +65,53 @@ static int gm4x_build_huff(gm4x_huff_t *h, const uint8_t *lengths, int num_syms)
         h->count[lengths[i]]++;
     }
     h->count[0] = 0;
+
+    uint16_t next_code[16];
+    uint16_t code = 0;
     uint16_t total = 0;
     for (int bits = 1; bits <= 15; bits++) {
         offs[bits] = total;
         total = (uint16_t)(total + h->count[bits]);
+        code = (uint16_t)((code + h->count[bits - 1]) << 1);
+        next_code[bits] = code;
     }
+
+    for (int i = 0; i < GM4X_FAST_SIZE; i++) h->fast[i] = 0;
+
     for (int i = 0; i < num_syms; i++) {
-        if (lengths[i] != 0) {
-            h->symbol[offs[lengths[i]]++] = (uint16_t)i;
+        uint8_t len = lengths[i];
+        if (len != 0) {
+            h->symbol[offs[len]++] = (uint16_t)i;
+            uint16_t c = next_code[len]++;
+            if (len <= GM4X_FAST_BITS) {
+                /* Reverse bits of canonical code for LSB-first deflate stream lookup */
+                uint16_t rev = 0;
+                for (int b = 0; b < len; b++) {
+                    rev = (uint16_t)((rev << 1) | ((c >> b) & 1));
+                }
+                uint16_t entry = (uint16_t)(((uint16_t)len << 9) | (uint16_t)i);
+                uint16_t step = (uint16_t)(1U << len);
+                for (uint16_t fill = rev; fill < GM4X_FAST_SIZE; fill = (uint16_t)(fill + step)) {
+                    h->fast[fill] = entry;
+                }
+            }
         }
     }
     return 0;
 }
 
-static int gm4x_decode_sym(gm4x_bitstream_t *bs, const gm4x_huff_t *h) {
+static inline int gm4x_decode_sym(gm4x_bitstream_t *bs, const gm4x_huff_t *h) {
+    gm4x_bs_fill(bs, 16);
+    uint16_t f = h->fast[bs->bitbuf & (GM4X_FAST_SIZE - 1U)];
+    if (f != 0) {
+        int len = f >> 9;
+        if (bs->bitcnt >= len) {
+            bs->bitbuf >>= len;
+            bs->bitcnt -= len;
+            return f & 0x1FF;
+        }
+    }
+
     int code = 0;
     int first = 0;
     int index = 0;
@@ -114,7 +151,6 @@ static int gm4x_inflate(const uint8_t *in, size_t in_len, uint8_t *out, size_t o
     };
 
     if (in_len < 6) return -1;
-    /* Check zlib header (CMF/FLG) */
     uint8_t cmf = in[0];
     uint8_t flg = in[1];
     if ((cmf & 0x0F) != 8) return -1;
@@ -329,7 +365,6 @@ static int gm4x_decode_png(const uint8_t *file_buf, size_t file_len,
     uint8_t *rgba = (uint8_t *)alloc_fn((size_t)w * h * 4);
     if (!rgba) { free_fn(raw); return -1; }
 
-    /* Unfilter scanlines in-place (excluding the filter byte at start of each line) */
     uint8_t *prev_row = NULL;
     for (uint32_t y = 0; y < h; y++) {
         uint8_t *line = raw + (size_t)y * (1 + stride);
