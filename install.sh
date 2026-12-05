@@ -2,183 +2,72 @@
 set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-THEME_DST="/boot/grub2/themes/GrubM4X"
+EFI_DST="/boot/efi/EFI/GrubM4X"
 GRUB_DEFAULT_FILE="/etc/default/grub"
-SWITCHER_SCRIPT="/etc/grub.d/30_s_grubm4x"
+ORIG_BACKUP="${EFI_DST}/grub.default.orig"
 
 if [ "${EUID}" -ne 0 ]; then
   exec sudo -E bash "$0" "$@"
 fi
 
-echo "[*] Installing GrubM4X theme files to ${THEME_DST}..."
-install -d -m 0755 "${THEME_DST}" "${THEME_DST}/icons"
-install -m 0644 "${SRC_DIR}"/*.png "${SRC_DIR}"/*.pf2 "${SRC_DIR}"/theme.txt "${SRC_DIR}"/theme_win.txt "${THEME_DST}/"
-install -m 0644 "${SRC_DIR}"/icons/*.png "${THEME_DST}/icons/"
+if [ ! -d /sys/firmware/efi ]; then
+  echo "[!] UEFI firmware is required for GrubM4X." >&2
+  exit 1
+fi
 
-rm -f /etc/grub.d/31_grubm4x /etc/grub.d/30_z_grubm4x
+if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 && [ -f "${SRC_DIR}/src/grubm4x.c" ]; then
+  echo "[*] Building grubm4x.efi..."
+  x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -ffreestanding -fno-stack-protector -mno-stack-arg-probe \
+    -nostdlib -Wl,--subsystem,10 -e efi_main \
+    -I"${SRC_DIR}/src" "${SRC_DIR}/src/grubm4x.c" -o "${SRC_DIR}/grubm4x.efi"
+fi
 
-# Add/upgrade 4-frame Car-1 -> Car-2 headlight crossfade in 30_os-prober (clean clear flush per frame)
-if [ -f /etc/grub.d/30_os-prober ]; then
+if [ ! -f "${SRC_DIR}/grubm4x.efi" ]; then
+  echo "[!] Missing ${SRC_DIR}/grubm4x.efi" >&2
+  exit 1
+fi
+
+echo "[*] Installing GrubM4X UEFI selector to ${EFI_DST}..."
+install -d -m 0700 "${EFI_DST}"
+install -m 0644 "${SRC_DIR}/grubm4x.efi" "${EFI_DST}/grubm4x.efi"
+install -m 0644 "${SRC_DIR}/Car-1.png" "${EFI_DST}/Car-1.png"
+install -m 0644 "${SRC_DIR}/Car-2.png" "${EFI_DST}/Car-2.png"
+install -m 0644 "${SRC_DIR}/grubm4x.cfg" "${EFI_DST}/grubm4x.cfg"
+
+# Preserve original /etc/default/grub once (migrating any old theme backup if present)
+if [ ! -f "${ORIG_BACKUP}" ]; then
+  if [ -f /boot/grub2/themes/GrubM4X/grub.default.orig ]; then
+    cp -a /boot/grub2/themes/GrubM4X/grub.default.orig "${ORIG_BACKUP}"
+  elif [ -f "${GRUB_DEFAULT_FILE}" ]; then
+    cp -a "${GRUB_DEFAULT_FILE}" "${ORIG_BACKUP}"
+  fi
+fi
+
+# Remove legacy GrubM4X GRUB theme hooks (menu box & terminal-box transitions)
+rm -f /etc/grub.d/30_s_grubm4x /etc/grub.d/30_z_grubm4x /etc/grub.d/31_grubm4x
+rm -rf /boot/grub2/themes/GrubM4X
+
+if [ -f /etc/grub.d/30_os-prober ] && grep -q "GrubM4X transition" /etc/grub.d/30_os-prober; then
   python3 - <<'PY'
 import re
 p = "/etc/grub.d/30_os-prober"
 txt = open(p, "r", encoding="utf-8").read()
 txt = re.sub(r"\t# GrubM4X transition.*?\tfi\n", "", txt, flags=re.S)
-anchor = "\tchainloader ${EFIPATH}\n"
-inject = (
-    "\t# GrubM4X transition (Car-1 -> Car-2 4-frame micro-crossfade on Windows boot)\n"
-    "\tif [ -f \"\\${prefix}/themes/GrubM4X/trans-1.png\" ]; then\n"
-    "\t\tinsmod png\n"
-    "\t\tinsmod gfxterm_background\n"
-    "\t\tset theme=\n"
-    "\t\tbackground_image \"\\${prefix}/themes/GrubM4X/trans-1.png\"\n"
-    "\t\tclear\n"
-    "\t\tbackground_image \"\\${prefix}/themes/GrubM4X/trans-2.png\"\n"
-    "\t\tclear\n"
-    "\t\tbackground_image \"\\${prefix}/themes/GrubM4X/trans-3.png\"\n"
-    "\t\tclear\n"
-    "\t\tbackground_image \"\\${prefix}/themes/GrubM4X/trans-4.png\"\n"
-    "\t\tclear\n"
-    "\t\tbackground_image \"\\${prefix}/themes/GrubM4X/Car-2.png\"\n"
-    "\t\tclear\n"
-    "\tfi\n"
-)
-if anchor in txt:
-    txt = txt.replace(anchor, inject + anchor, 1)
-    open(p, "w", encoding="utf-8").write(txt)
-    print("Updated /etc/grub.d/30_os-prober with 4-frame Car-1 -> Car-2 crossfade")
-else:
-    raise SystemExit("Could not locate EFI chainloader anchor in /etc/grub.d/30_os-prober")
+open(p, "w", encoding="utf-8").write(txt)
 PY
 fi
 
-# Give UEFI Firmware Settings its aligned --class efi icon
-if [ -f /etc/grub.d/30_uefi-firmware ]; then
+if [ -f /etc/grub.d/30_uefi-firmware ] && grep -q -- "--class efi" /etc/grub.d/30_uefi-firmware; then
   python3 - <<'PY'
 p = "/etc/grub.d/30_uefi-firmware"
 txt = open(p, "r", encoding="utf-8").read()
-old = "menuentry '$LABEL' \\$menuentry_id_option 'uefi-firmware'"
-new = "menuentry '$LABEL' --class efi \\$menuentry_id_option 'uefi-firmware'"
-if old in txt:
-    txt = txt.replace(old, new, 1)
-    open(p, "w", encoding="utf-8").write(txt)
-    print("Added --class efi icon alignment to /etc/grub.d/30_uefi-firmware")
+txt = txt.replace(" --class efi \\$menuentry_id_option 'uefi-firmware'", " \\$menuentry_id_option 'uefi-firmware'")
+open(p, "w", encoding="utf-8").write(txt)
 PY
 fi
 
-echo "[*] Installing ${SWITCHER_SCRIPT} (4-frame Car-1 <-> Car-2 switcher + grub_win.cfg generator)..."
-cat <<'EOF' > "${SWITCHER_SCRIPT}"
-#!/usr/bin/env bash
-set -euo pipefail
-
-THEME_DIR="/boot/grub2/themes/GrubM4X"
-[ -d "${THEME_DIR}" ] || exit 0
-
-BOOT_UUID="$(grub2-probe --target=fs_uuid /boot 2>/dev/null || true)"
-EFI_UUID="$(grub2-probe --target=fs_uuid /boot/efi 2>/dev/null || true)"
-ROOT_UUID="$(grub2-probe --target=fs_uuid / 2>/dev/null || true)"
-[ -n "${BOOT_UUID}" ] || exit 0
-
-WIN_CFG="${THEME_DIR}/grub_win.cfg"
-cat <<CFG > "${WIN_CFG}"
-# Auto-generated by /etc/grub.d/30_s_grubm4x — Car-2.png (Windows Spotlight Mode)
-insmod part_gpt
-insmod ext2
-insmod png
-insmod gfxmenu
-insmod gfxterm_background
-insmod blscfg
-
-search --no-floppy --fs-uuid --set=m4xboot ${BOOT_UUID}
-set root="\${m4xboot}"
-
-loadfont (\$m4xboot)/grub2/themes/GrubM4X/montserrat-13.pf2
-loadfont (\$m4xboot)/grub2/themes/GrubM4X/montserrat-18.pf2
-loadfont (\$m4xboot)/grub2/themes/GrubM4X/montserrat-bold-18.pf2
-loadfont (\$m4xboot)/grub2/themes/GrubM4X/adwaita-mono-14.pf2
-
-set theme=(\$m4xboot)/grub2/themes/GrubM4X/theme_win.txt
-export theme
-set default=0
-set timeout=10
-set timeout_style=menu
-
-CFG
-
-if [ -n "${EFI_UUID}" ] && [ -f /boot/efi/EFI/Microsoft/Boot/bootmgfw.efi ]; then
-  cat <<WIN >> "${WIN_CFG}"
-menuentry 'Windows Boot Manager' --class windows --class os --id 'grubm4x-win-direct' {
-	insmod part_gpt
-	insmod fat
-	search --no-floppy --fs-uuid --set=root ${EFI_UUID}
-	chainloader /EFI/Microsoft/Boot/bootmgfw.efi
-}
-
-WIN
-fi
-
-if [ -n "${ROOT_UUID}" ]; then
-  cat <<BL >> "${WIN_CFG}"
-if [ -z "\${kernelopts}" ]; then
-  set kernelopts="root=UUID=${ROOT_UUID} ro rootflags=subvol=root rhgb quiet "
-fi
-BL
-fi
-
-cat <<BL >> "${WIN_CFG}"
-blscfg
-
-menuentry 'Headlight View: Car-1 (Fedora)' --class switch_fed --class os --id 'grubm4x-switch-car1' {
-	insmod png
-	insmod gfxterm_background
-	search --no-floppy --fs-uuid --set=m4xboot ${BOOT_UUID}
-	set theme=
-	background_image (\$m4xboot)/grub2/themes/GrubM4X/trans-4.png
-	clear
-	background_image (\$m4xboot)/grub2/themes/GrubM4X/trans-3.png
-	clear
-	background_image (\$m4xboot)/grub2/themes/GrubM4X/trans-2.png
-	clear
-	background_image (\$m4xboot)/grub2/themes/GrubM4X/trans-1.png
-	clear
-	configfile (\$m4xboot)/grub2/grub.cfg
-}
-
-if [ "\$grub_platform" = "efi" ]; then
-	if [ fwsetup --is-supported ]; then
-		menuentry 'UEFI Firmware Settings' --class efi --id 'grubm4x-win-uefi' {
-			fwsetup
-		}
-	fi
-fi
-BL
-chmod 0644 "${WIN_CFG}"
-
-cat <<MAIN
-menuentry 'Headlight View: Car-2 (Windows)' --class switch_win --class os \$menuentry_id_option 'grubm4x-switch-car2' {
-	insmod png
-	insmod gfxterm_background
-	search --no-floppy --fs-uuid --set=m4xboot ${BOOT_UUID}
-	set theme=
-	background_image (\$m4xboot)/grub2/themes/GrubM4X/trans-1.png
-	clear
-	background_image (\$m4xboot)/grub2/themes/GrubM4X/trans-2.png
-	clear
-	background_image (\$m4xboot)/grub2/themes/GrubM4X/trans-3.png
-	clear
-	background_image (\$m4xboot)/grub2/themes/GrubM4X/trans-4.png
-	clear
-	configfile (\$m4xboot)/grub2/themes/GrubM4X/grub_win.cfg
-}
-MAIN
-EOF
-chmod 0755 "${SWITCHER_SCRIPT}"
-
-echo "[*] Updating ${GRUB_DEFAULT_FILE} cleanly..."
-if [ ! -f "${THEME_DST}/grub.default.orig" ]; then
-  cp -a "${GRUB_DEFAULT_FILE}" "${THEME_DST}/grub.default.orig"
-fi
-
+# Configure Fedora GRUB for instant silent kernel handoff (no second menu, no black box)
+echo "[*] Configuring Fedora GRUB for silent handoff..."
 python3 - "${GRUB_DEFAULT_FILE}" <<'PY'
 import sys
 
@@ -186,25 +75,24 @@ p = sys.argv[1]
 txt = open(p, "r", encoding="utf-8").read()
 
 settings = {
-    "GRUB_GFXMODE": '"1920x1080x32,1920x1080,auto"',
+    "GRUB_TIMEOUT": "0",
+    "GRUB_TIMEOUT_STYLE": '"hidden"',
+    "GRUB_TERMINAL_OUTPUT": '"console"',
+    "GRUB_DISABLE_SUBMENU": "true",
     "GRUB_GFXPAYLOAD_LINUX": '"keep"',
-    "GRUB_THEME": '"/boot/grub2/themes/GrubM4X/theme.txt"',
-    "export GRUB_COLOR_NORMAL": '"cyan/black"',
-    "export GRUB_COLOR_HIGHLIGHT": '"white/cyan"',
 }
+drop_keys = {"GRUB_THEME", "GRUB_BACKGROUND", "GRUB_GFXMODE", "export GRUB_COLOR_NORMAL", "export GRUB_COLOR_HIGHLIGHT"}
 
-lines = txt.splitlines()
-seen = set()
 out = []
-for line in lines:
-    matched = False
-    for k, v in settings.items():
-        if line.startswith(k + "="):
-            out.append(f"{k}={v}")
-            seen.add(k)
-            matched = True
-            break
-    if not matched:
+seen = set()
+for line in txt.splitlines():
+    key = line.split("=", 1)[0].strip()
+    if key in drop_keys:
+        continue
+    if key in settings:
+        out.append(f"{key}={settings[key]}")
+        seen.add(key)
+    else:
         out.append(line)
 
 for k, v in settings.items():
@@ -216,8 +104,19 @@ PY
 
 echo "[*] Regenerating /boot/grub2/grub.cfg..."
 grub2-mkconfig -o /boot/grub2/grub.cfg
-
-echo "[*] Validating generated GRUB scripts..."
 grub2-script-check /boot/grub2/grub.cfg
-grub2-script-check "${THEME_DST}/grub_win.cfg"
-echo "[+] GrubM4X installed and verified cleanly!"
+
+echo "[*] Registering GrubM4X UEFI boot entry..."
+ESP_SRC="$(findmnt -n -o SOURCE /boot/efi)"
+DISK_NAME="$(lsblk -no PKNAME "${ESP_SRC}" | head -n 1)"
+PART_NUM="$(lsblk -no PARTN "${ESP_SRC}" | head -n 1)"
+
+while IFS= read -r boot_id; do
+  [ -n "${boot_id}" ] && efibootmgr -b "${boot_id}" -B >/dev/null
+done < <(efibootmgr | awk '/GrubM4X/{ if (match($1, /Boot([0-9A-Fa-f]{4})/, m)) print m[1] }')
+
+efibootmgr -c -d "/dev/${DISK_NAME}" -p "${PART_NUM}" -L "GrubM4X" -l '\EFI\GrubM4X\grubm4x.efi'
+echo "[+] GrubM4X installed cleanly!"
+echo "    Left Arrow  (Car-1.png) -> Windows"
+echo "    Right Arrow (Car-2.png) -> Fedora (Default)"
+echo "    Enter                   -> Boot selected OS"
