@@ -60,8 +60,7 @@ sudo ./install.sh
 What [`install.sh`](install.sh) does:
 1. Rebuilds `grubm4x.efi` cleanly if `x86_64-w64-mingw32-gcc` is present.
 2. Installs `grubm4x.efi`, `Car-1.png`, `Car-2.png`, and `grubm4x.cfg` into `/boot/efi/EFI/GrubM4X/`.
-3. Backs up `/etc/default/grub`, removes any legacy text/menu box hooks, and configures Fedora GRUB for silent zero-flash handoff.
-4. Registers `GrubM4X` first in UEFI `BootOrder` via `efibootmgr` without removing your Windows or Fedora boot entries.
+3. Backs up `/etc/default/grub` and `/boot/efi/EFI/fedora/shim.efi`, configures Fedora GRUB for silent zero-flash handoff, and places `grubm4x.efi` at the active OS boot entry (`\EFI\fedora\shim.efi`) so HP/Insyde firmware cannot skip it by reordering custom NVRAM entries.
 
 ---
 

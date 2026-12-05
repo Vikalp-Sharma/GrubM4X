@@ -227,6 +227,7 @@ typedef struct {
 
 static EFI_BOOT_SERVICES *gBS = NULL;
 static EFI_HANDLE gImageHandle = NULL;
+__attribute__((used)) static const char gm4x_id_marker[] = "GRUBM4X_MAGIC_V1";
 
 void *memcpy(void *dst, const void *src, size_t n) {
     uint8_t *d = (uint8_t *)dst;
@@ -556,8 +557,20 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     gBS = SystemTable->BootServices;
     gBS->SetWatchdogTimer(0, 0, 0, NULL);
 
+    EFI_LOADED_IMAGE_PROTOCOL *loaded = NULL;
+    gBS->HandleProtocol(ImageHandle, &gLoadedImageGuid, (void **)&loaded);
+
+    CHAR16 *fed_candidates[] = {
+        L"\\EFI\\fedora\\grubx64.efi",
+        L"\\EFI\\fedora\\shimx64.efi",
+        L"\\EFI\\ubuntu\\grubx64.efi",
+        L"\\EFI\\arch\\grubx64.efi",
+        L"\\EFI\\systemd\\systemd-bootx64.efi"
+    };
+
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = NULL;
     if (gBS->LocateProtocol(&gGopGuid, NULL, (void **)&gop) != EFI_SUCCESS || !gop || !gop->Mode) {
+        if (loaded) launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
         return 1;
     }
 
@@ -588,14 +601,16 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     UINT32 sw = gop->Mode->Info->HorizontalResolution;
     UINT32 sh = gop->Mode->Info->VerticalResolution;
 
-    EFI_LOADED_IMAGE_PROTOCOL *loaded = NULL;
-    if (gBS->HandleProtocol(ImageHandle, &gLoadedImageGuid, (void **)&loaded) != EFI_SUCCESS || !loaded) {
-        return 1;
+    if (!loaded) {
+        if (gBS->HandleProtocol(ImageHandle, &gLoadedImageGuid, (void **)&loaded) != EFI_SUCCESS || !loaded) {
+            return 1;
+        }
     }
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *self_fs = NULL;
     EFI_FILE_PROTOCOL *root = NULL;
     if (gBS->HandleProtocol(loaded->DeviceHandle, &gFsGuid, (void **)&self_fs) != EFI_SUCCESS || !self_fs ||
         self_fs->OpenVolume(self_fs, &root) != EFI_SUCCESS || !root) {
+        launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
         return 1;
     }
 
@@ -617,6 +632,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_GRAPHICS_OUTPUT_BLT_PIXEL *first_buf = load_car_frame(root, first_path, sw, sh);
     if (!first_buf) {
         root->Close(root);
+        launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
         return 1;
     }
     gop->Blt(gop, first_buf, EfiBltBufferToVideo, 0, 0, 0, 0, sw, sh, (UINTN)sw * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
@@ -657,6 +673,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_GRAPHICS_OUTPUT_BLT_PIXEL *fade_scratch = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)efi_alloc((size_t)bw * bh * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
 
     EFI_SIMPLE_TEXT_INPUT_PROTOCOL *conin = SystemTable->ConIn;
+    if (conin && conin->Reset) conin->Reset(conin, FALSE);
     EFI_EVENT timer_ev = NULL;
     int timer_active = (timeout_ms > 0);
     if (gBS->CreateEvent(EVT_TIMER, 0, NULL, NULL, &timer_ev) == EFI_SUCCESS && timer_ev) {
@@ -719,19 +736,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     CHAR16 *win_candidates[] = {
         L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
     };
-    CHAR16 *fed_candidates[] = {
-        L"\\EFI\\fedora\\grubx64.efi",
-        L"\\EFI\\fedora\\shimx64.efi",
-        L"\\EFI\\fedora\\shim.efi",
-        L"\\EFI\\ubuntu\\grubx64.efi",
-        L"\\EFI\\arch\\grubx64.efi",
-        L"\\EFI\\systemd\\systemd-bootx64.efi"
-    };
 
     if (selected == 0) {
         launch_efi_on_any_fs(loaded->DeviceHandle, win_candidates, 1);
     } else {
-        launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 6);
+        launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
     }
 
     /* Fallback: if chosen EFI failed to start, return control cleanly to firmware */

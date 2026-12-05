@@ -2,6 +2,7 @@
 set -euo pipefail
 
 EFI_DST="/boot/efi/EFI/GrubM4X"
+FEDORA_SHIM="/boot/efi/EFI/fedora/shim.efi"
 
 if [ "${EUID}" -ne 0 ]; then
   exec sudo -E bash "$0" "$@"
@@ -10,6 +11,10 @@ fi
 while IFS= read -r boot_id; do
   [ -n "${boot_id}" ] && efibootmgr -b "${boot_id}" -B >/dev/null
 done < <(efibootmgr | awk '/GrubM4X/{ if (match($1, /Boot([0-9A-Fa-f]{4})/, m)) print m[1] }')
+
+if [ -f "${EFI_DST}/shim.efi.orig" ]; then
+  mv -f "${EFI_DST}/shim.efi.orig" "${FEDORA_SHIM}"
+fi
 
 if [ -f "${EFI_DST}/grub.default.orig" ]; then
   mv -f "${EFI_DST}/grub.default.orig" /etc/default/grub
@@ -30,4 +35,4 @@ fi
 
 grub2-mkconfig -o /boot/grub2/grub.cfg
 grub2-script-check /boot/grub2/grub.cfg
-echo "[+] GrubM4X uninstalled and GRUB restored cleanly."
+echo "[+] GrubM4X uninstalled and GRUB/EFI restored cleanly."

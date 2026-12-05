@@ -3,6 +3,8 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EFI_DST="/boot/efi/EFI/GrubM4X"
+FEDORA_SHIM="/boot/efi/EFI/fedora/shim.efi"
+SHIM_BACKUP="${EFI_DST}/shim.efi.orig"
 GRUB_DEFAULT_FILE="/etc/default/grub"
 ORIG_BACKUP="${EFI_DST}/grub.default.orig"
 
@@ -34,7 +36,7 @@ install -m 0644 "${SRC_DIR}/Car-1.png" "${EFI_DST}/Car-1.png"
 install -m 0644 "${SRC_DIR}/Car-2.png" "${EFI_DST}/Car-2.png"
 install -m 0644 "${SRC_DIR}/grubm4x.cfg" "${EFI_DST}/grubm4x.cfg"
 
-# Preserve original /etc/default/grub once (migrating any old theme backup if present)
+# Preserve original /etc/default/grub once
 if [ ! -f "${ORIG_BACKUP}" ]; then
   if [ -f /boot/grub2/themes/GrubM4X/grub.default.orig ]; then
     cp -a /boot/grub2/themes/GrubM4X/grub.default.orig "${ORIG_BACKUP}"
@@ -106,16 +108,26 @@ echo "[*] Regenerating /boot/grub2/grub.cfg..."
 grub2-mkconfig -o /boot/grub2/grub.cfg
 grub2-script-check /boot/grub2/grub.cfg
 
-echo "[*] Registering GrubM4X UEFI boot entry..."
-ESP_SRC="$(findmnt -n -o SOURCE /boot/efi)"
-DISK_NAME="$(lsblk -no PKNAME "${ESP_SRC}" | head -n 1)"
-PART_NUM="$(lsblk -no PARTN "${ESP_SRC}" | head -n 1)"
-
+# Remove any separate GrubM4X NVRAM entry (Insyde/HP firmware reorders custom NVRAM entries behind OS Boot Manager)
 while IFS= read -r boot_id; do
   [ -n "${boot_id}" ] && efibootmgr -b "${boot_id}" -B >/dev/null
 done < <(efibootmgr | awk '/GrubM4X/{ if (match($1, /Boot([0-9A-Fa-f]{4})/, m)) print m[1] }')
 
-efibootmgr -c -d "/dev/${DISK_NAME}" -p "${PART_NUM}" -L "GrubM4X" -l '\EFI\GrubM4X\grubm4x.efi'
+# Install at Boot0000's \EFI\fedora\shim.efi so UEFI always boots GrubM4X first (with original shim backed up cleanly)
+if [ -f "${FEDORA_SHIM}" ]; then
+  if ! grep -qa "GRUBM4X_MAGIC_V1" "${FEDORA_SHIM}" 2>/dev/null; then
+    echo "[*] Backing up original ${FEDORA_SHIM} -> ${SHIM_BACKUP}..."
+    cp -a "${FEDORA_SHIM}" "${SHIM_BACKUP}"
+  fi
+  install -m 0700 "${SRC_DIR}/grubm4x.efi" "${FEDORA_SHIM}"
+else
+  # Fallback for distros without shim.efi: create NVRAM entry directly
+  ESP_SRC="$(findmnt -n -o SOURCE /boot/efi)"
+  DISK_NAME="$(lsblk -no PKNAME "${ESP_SRC}" | head -n 1)"
+  PART_NUM="$(lsblk -no PARTN "${ESP_SRC}" | head -n 1)"
+  efibootmgr -c -d "/dev/${DISK_NAME}" -p "${PART_NUM}" -L "GrubM4X" -l '\EFI\GrubM4X\grubm4x.efi'
+fi
+
 echo "[+] GrubM4X installed cleanly!"
 echo "    Left Arrow  (Car-1.png) -> Windows"
 echo "    Right Arrow (Car-2.png) -> Fedora (Default)"
