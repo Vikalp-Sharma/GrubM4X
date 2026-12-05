@@ -1,0 +1,45 @@
+Proprietary License — All Rights Reserved (No Copying Permitted)
+Copyright (c) 2026 Vikalp Sharma. All rights reserved.
+
+This repository, including all GRUB2 theme configurations, install/uninstall
+scripts, custom artwork renders (`Car-1.png`, `Car-2.png`, `trans-1..4.png`),
+9-slice UI graphics, icons, documentation, and associated files (collectively,
+"the Software"), is the exclusive intellectual property of Vikalp Sharma
+("the Author").
+
+1. STRICT NO-COPYING & NO-REDISTRIBUTION POLICY
+   Without explicit prior written permission signed by the Author, you may NOT:
+   a) Copy, clone for redistribution, duplicate, mirror, or republish the
+      Software in whole or in part on any public or private platform, package
+      registry, or repository.
+   b) Modify, fork for distribution, adapt, translate, reverse engineer,
+      decompile, or create derivative works based on the Software.
+   c) Use, bundle, sublicense, sell, rent, lease, or distribute the Software
+      or any portion of it for any commercial or non-commercial third-party
+      purpose.
+   d) Scrape, ingest, or use the Software or its documentation to train
+      machine learning models or automated code synthesis systems.
+   e) Remove, alter, or obscure any copyright, authorship, or license notices.
+
+2. LIMITED VIEWING RIGHT ONLY
+   You are permitted solely to view and install this repository locally for
+   authorized personal use on your own machine. No ownership, patent,
+   trademark, or redistribution rights are granted by implication or otherwise.
+
+3. THIRD-PARTY FONT & BOOTLOADER NOTICES
+   Compiled GRUB `.pf2` font bitmaps (`montserrat-*.pf2`, `adwaita-mono-14.pf2`)
+   are derived from the system-installed Montserrat (SIL Open Font License 1.1)
+   and Adwaita Mono fonts solely for GRUB2 bitmap font rendering. GRUB2
+   scripts target GNU GRUB 2.12 bootloader conventions.
+
+4. DISCLAIMER OF WARRANTY
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL
+   THE AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+   FROM THE USE OF OR INABILITY TO USE THE SOFTWARE.
+
+5. CONTACT & LICENSING INQUIRIES
+   Author: Vikalp Sharma
+   GitHub: https://github.com/Vikalp-Sharma/
+   Email:  m4xcyan@gmail.com
