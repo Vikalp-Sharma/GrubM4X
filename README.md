@@ -23,7 +23,7 @@ Only the 2 full-screen Porsche images appear on screen — **no menu box, no OS 
 | :--- | :--- | :--- |
 | **`←` Left Arrow** | **`Car-1.png`** (Left headlight lit) | **Windows** (`\EFI\Microsoft\Boot\bootmgfw.efi`) |
 | **`→` Right Arrow** | **`Car-2.png`** (Right headlight lit) | **Fedora Linux** *(Default)* (`\EFI\fedora\grubx64.efi`) |
-| **`Enter`** | *(keeps active car image)* | **Boots selected OS immediately** without opening any black terminal box |
+| **`Enter`** | *(gradual `260ms` fade to black)* | **Dims smoothly to black and boots selected OS** without any terminal box |
 
 - Defaults to **Right (`Car-2.png` / Fedora Linux)** and silently auto-boots after `timeout` seconds (`5s` default) if untouched.
 - Pressing `←` or `→` cancels the auto-boot timer and performs a subtle `~110ms` GOP smoothstep crossfade between the headlights.
@@ -72,6 +72,7 @@ Edit `/boot/efi/EFI/GrubM4X/grubm4x.cfg` (or [`grubm4x.cfg`](grubm4x.cfg) before
 default=right
 timeout=5
 fade_ms=110
+fade_out_ms=260
 ```
 
 Set `timeout=0` to disable automatic default boot and always wait for `Enter`.
