@@ -1,6 +1,7 @@
 /*
  * GrubM4X — Minimal Dual-Headlight UEFI Boot Selector
  * - Matches GOP video mode to exact image resolution (1:1 pixel fidelity)
+ * - Fast-loads pre-decoded .gm4x frame cache when matching PNG size, or decodes .png directly
  * - Left Arrow  (Car-1.png) -> Windows
  * - Right Arrow (Car-2.png) -> Fedora Linux (Default)
  * - Enter                   -> Gradual medium-fast fade to black, then boot selected OS
@@ -47,11 +48,31 @@ typedef struct {
     CHAR16 UnicodeChar;
 } EFI_INPUT_KEY;
 
+typedef struct {
+    UINT32 KeyShiftState;
+    UINT8  KeyToggleState;
+} EFI_KEY_STATE;
+
+typedef struct {
+    EFI_INPUT_KEY Key;
+    EFI_KEY_STATE KeyState;
+} EFI_KEY_DATA;
+
 typedef struct _EFI_SIMPLE_TEXT_INPUT_PROTOCOL EFI_SIMPLE_TEXT_INPUT_PROTOCOL;
 struct _EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
     EFI_STATUS (EFIAPI *Reset)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This, BOOLEAN ExtendedVerification);
     EFI_STATUS (EFIAPI *ReadKeyStroke)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This, EFI_INPUT_KEY *Key);
     EFI_EVENT WaitForKey;
+};
+
+typedef struct _EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL;
+struct _EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL {
+    EFI_STATUS (EFIAPI *Reset)(EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *This, BOOLEAN ExtendedVerification);
+    EFI_STATUS (EFIAPI *ReadKeyStrokeEx)(EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *This, EFI_KEY_DATA *KeyData);
+    EFI_EVENT WaitForKeyEx;
+    void *SetState;
+    void *RegisterKeyNotify;
+    void *UnregisterKeyNotify;
 };
 
 typedef struct _EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL;
@@ -166,9 +187,6 @@ struct _EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
 };
 
 typedef enum { EfiLoaderData = 2 } EFI_MEMORY_TYPE;
-typedef enum { TimerCancel = 0, TimerPeriodic = 1, TimerRelative = 2 } EFI_TIMER_DELAY;
-
-#define EVT_TIMER 0x80000000U
 
 typedef struct {
     EFI_TABLE_HEADER Hdr;
@@ -179,12 +197,12 @@ typedef struct {
     void *GetMemoryMap;
     EFI_STATUS (EFIAPI *AllocatePool)(EFI_MEMORY_TYPE PoolType, UINTN Size, void **Buffer);
     EFI_STATUS (EFIAPI *FreePool)(void *Buffer);
-    EFI_STATUS (EFIAPI *CreateEvent)(UINT32 Type, UINTN NotifyTpl, void *NotifyFunction, void *NotifyContext, EFI_EVENT *Event);
-    EFI_STATUS (EFIAPI *SetTimer)(EFI_EVENT Event, EFI_TIMER_DELAY Type, UINT64 TriggerTime);
-    EFI_STATUS (EFIAPI *WaitForEvent)(UINTN NumberOfEvents, EFI_EVENT *Event, UINTN *Index);
+    void *CreateEvent;
+    void *SetTimer;
+    void *WaitForEvent;
     void *SignalEvent;
-    EFI_STATUS (EFIAPI *CloseEvent)(EFI_EVENT Event);
-    EFI_STATUS (EFIAPI *CheckEvent)(EFI_EVENT Event);
+    void *CloseEvent;
+    void *CheckEvent;
     void *InstallProtocolInterface;
     void *ReinstallProtocolInterface;
     void *UninstallProtocolInterface;
@@ -273,6 +291,7 @@ static EFI_GUID gLoadedImageGuid = {0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x0
 static EFI_GUID gFsGuid = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static EFI_GUID gFileInfoGuid = {0x09576e92, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static EFI_GUID gDevicePathGuid = {0x09576e91, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
+static EFI_GUID gTextInputExGuid = {0xdd9e7534, 0x7762, 0x4698, {0x8c, 0x14, 0xf5, 0x85, 0x17, 0xa6, 0x25, 0xaa}};
 
 static inline uint64_t read_tsc(void) {
     uint32_t lo, hi;
@@ -284,6 +303,19 @@ static UINTN wstrlen16(const CHAR16 *s) {
     UINTN n = 0;
     while (s[n]) n++;
     return n;
+}
+
+static uint64_t get_file_size(EFI_FILE_PROTOCOL *root, CHAR16 *path) {
+    EFI_FILE_PROTOCOL *fh = NULL;
+    if (root->Open(root, &fh, path, 1 /*READ*/, 0) != EFI_SUCCESS || !fh) return 0;
+    UINT8 info_buf[512];
+    UINTN info_sz = sizeof(info_buf);
+    uint64_t sz = 0;
+    if (fh->GetInfo(fh, &gFileInfoGuid, &info_sz, info_buf) == EFI_SUCCESS) {
+        sz = ((EFI_FILE_INFO *)info_buf)->FileSize;
+    }
+    fh->Close(fh);
+    return sz;
 }
 
 static uint8_t *read_file_from_vol(EFI_FILE_PROTOCOL *root, CHAR16 *path, size_t *out_len) {
@@ -325,6 +357,70 @@ static uint8_t *read_file_from_vol(EFI_FILE_PROTOCOL *root, CHAR16 *path, size_t
     return buf;
 }
 
+/* Fast-load cache header: "GM4X" + width(4) + height(4) + png_size(4) + BGR24 pixels */
+typedef struct __attribute__((packed)) {
+    uint8_t  magic[4];
+    uint32_t width;
+    uint32_t height;
+    uint32_t png_size;
+} gm4x_raw_hdr_t;
+
+static int load_raw_header_dims(EFI_FILE_PROTOCOL *vol, CHAR16 *raw_path, CHAR16 *png_path,
+                                  UINT32 *out_w, UINT32 *out_h) {
+    uint64_t png_sz = get_file_size(vol, png_path);
+    if (png_sz == 0) return -1;
+
+    EFI_FILE_PROTOCOL *fh = NULL;
+    if (vol->Open(vol, &fh, raw_path, 1, 0) != EFI_SUCCESS || !fh) return -1;
+    gm4x_raw_hdr_t hdr;
+    UINTN rsz = sizeof(hdr);
+    EFI_STATUS st = fh->Read(fh, &rsz, &hdr);
+    fh->Close(fh);
+    if (st != EFI_SUCCESS || rsz != sizeof(hdr)) return -1;
+    if (hdr.magic[0] != 'G' || hdr.magic[1] != 'M' || hdr.magic[2] != '4' || hdr.magic[3] != 'X') return -1;
+    if ((uint64_t)hdr.png_size != png_sz || hdr.width == 0 || hdr.height == 0) return -1;
+    *out_w = hdr.width;
+    *out_h = hdr.height;
+    return 0;
+}
+
+static EFI_GRAPHICS_OUTPUT_BLT_PIXEL *try_load_raw_frame(EFI_FILE_PROTOCOL *vol, CHAR16 *raw_path, CHAR16 *png_path,
+                                                          UINT32 sw, UINT32 sh) {
+    uint64_t png_sz = get_file_size(vol, png_path);
+    if (png_sz == 0) return NULL;
+    size_t len = 0;
+    uint8_t *file_buf = read_file_from_vol(vol, raw_path, &len);
+    if (!file_buf) return NULL;
+    if (len < sizeof(gm4x_raw_hdr_t)) { efi_free(file_buf); return NULL; }
+
+    const gm4x_raw_hdr_t *hdr = (const gm4x_raw_hdr_t *)file_buf;
+    if (hdr->magic[0] != 'G' || hdr->magic[1] != 'M' || hdr->magic[2] != '4' || hdr->magic[3] != 'X' ||
+        (uint64_t)hdr->png_size != png_sz || hdr->width != sw || hdr->height != sh) {
+        efi_free(file_buf);
+        return NULL;
+    }
+
+    size_t expected = sizeof(gm4x_raw_hdr_t) + (size_t)sw * sh * 3;
+    if (len != expected) {
+        efi_free(file_buf);
+        return NULL;
+    }
+
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *dst = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)efi_alloc((size_t)sw * sh * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
+    if (!dst) { efi_free(file_buf); return NULL; }
+
+    const uint8_t *s = file_buf + sizeof(gm4x_raw_hdr_t);
+    size_t total = (size_t)sw * sh;
+    for (size_t i = 0; i < total; i++) {
+        dst[i].Blue     = s[i * 3 + 0];
+        dst[i].Green    = s[i * 3 + 1];
+        dst[i].Red      = s[i * 3 + 2];
+        dst[i].Reserved = 0;
+    }
+    efi_free(file_buf);
+    return dst;
+}
+
 static int decode_png_from_vol(EFI_FILE_PROTOCOL *vol, CHAR16 *path, gm4x_image_t *out_img) {
     size_t len = 0;
     uint8_t *file_buf = read_file_from_vol(vol, path, &len);
@@ -334,9 +430,6 @@ static int decode_png_from_vol(EFI_FILE_PROTOCOL *vol, CHAR16 *path, gm4x_image_
     return rc;
 }
 
-/* Convert decoded RGBA image to GOP BGRA pixel array.
- * Uses exact 1:1 pixel mapping when screen == image resolution (preferred);
- * otherwise centers or aspect-fits cleanly with zero distortion/cropping. */
 static EFI_GRAPHICS_OUTPUT_BLT_PIXEL *image_to_gop(const gm4x_image_t *img, UINT32 sw, UINT32 sh) {
     EFI_GRAPHICS_OUTPUT_BLT_PIXEL *dst = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)efi_alloc((size_t)sw * sh * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
     if (!dst) return NULL;
@@ -354,8 +447,6 @@ static EFI_GRAPHICS_OUTPUT_BLT_PIXEL *image_to_gop(const gm4x_image_t *img, UINT
     }
 
     memset(dst, 0, (size_t)sw * sh * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
-
-    /* Aspect-preserving fit inside (sw, sh) so nothing is cropped or stretched */
     UINT32 fit_w = sw, fit_h = sh;
     if ((uint64_t)iw * sh > (uint64_t)sw * ih) {
         fit_h = (UINT32)(((uint64_t)sw * ih) / iw);
@@ -551,8 +642,18 @@ static EFI_STATUS launch_efi_on_any_fs(EFI_HANDLE self_dev, CHAR16 *const *candi
                 if (gBS->HandleProtocol(h, &gDevicePathGuid, (void **)&dev_dp) != EFI_SUCCESS || !dev_dp) continue;
                 EFI_DEVICE_PATH_PROTOCOL *fdp = build_file_dp(dev_dp, candidates[c]);
                 if (!fdp) continue;
+
                 EFI_HANDLE child = NULL;
-                EFI_STATUS st = gBS->LoadImage(TRUE, gImageHandle, fdp, NULL, 0, &child);
+                /* Use BootPolicy=FALSE for direct UEFI chainloading; fallback to buffer load if needed */
+                EFI_STATUS st = gBS->LoadImage(FALSE, gImageHandle, fdp, NULL, 0, &child);
+                if (st != EFI_SUCCESS || !child) {
+                    size_t elen = 0;
+                    uint8_t *ebuf = read_file_from_vol(root, candidates[c], &elen);
+                    if (ebuf) {
+                        st = gBS->LoadImage(FALSE, gImageHandle, fdp, ebuf, (UINTN)elen, &child);
+                        efi_free(ebuf);
+                    }
+                }
                 efi_free(fdp);
                 if (st == EFI_SUCCESS && child) {
                     root->Close(root);
@@ -685,33 +786,6 @@ static gm4x_span_t *build_diff_spans(const EFI_GRAPHICS_OUTPUT_BLT_PIXEL *a,
     return spans;
 }
 
-static void write_exact_spans(volatile uint32_t *fb, int is_rgb,
-                              const EFI_GRAPHICS_OUTPUT_BLT_PIXEL *target,
-                              const gm4x_span_t *spans, size_t n_spans) {
-    if (!is_rgb) {
-        const uint32_t *t32 = (const uint32_t *)target;
-        for (size_t s = 0; s < n_spans; s++) {
-            uint32_t bi = spans[s].buf_idx;
-            uint32_t fi = spans[s].fb_idx;
-            uint32_t len = spans[s].len;
-            for (uint32_t k = 0; k < len; k++) {
-                fb[fi + k] = t32[bi + k];
-            }
-        }
-    } else {
-        for (size_t s = 0; s < n_spans; s++) {
-            uint32_t bi = spans[s].buf_idx;
-            uint32_t fi = spans[s].fb_idx;
-            uint32_t len = spans[s].len;
-            for (uint32_t k = 0; k < len; k++) {
-                EFI_GRAPHICS_OUTPUT_BLT_PIXEL px = target[bi + k];
-                fb[fi + k] = pack_pixel(px.Red, px.Green, px.Blue, 1);
-            }
-        }
-    }
-}
-
-/* Medium-fast RDTSC-paced gradual fade from active car frame to pure black */
 static void fade_to_black(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop,
                           const EFI_GRAPHICS_OUTPUT_BLT_PIXEL *src,
                           EFI_GRAPHICS_OUTPUT_BLT_PIXEL *scratch,
@@ -733,14 +807,12 @@ static void fade_to_black(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop,
 
         uint32_t t = (uint32_t)((dt * 256ULL) / total_tsc);
         if (t > 256U) t = 256U;
-        /* Smoothstep fade-out curve: lvl goes 256 -> 0 */
         uint32_t ss = (t * t * (768U - 2U * t)) >> 16;
         uint32_t lvl = 256U - ss;
 
         if (lvl != last_lvl) {
             last_lvl = lvl;
             if (direct_fb && (sw & 1) == 0 && !is_rgb) {
-                /* 2-pixel 64-bit sequential VRAM writes for crisp high frame rate */
                 for (UINT32 y = 0; y < sh; y++) {
                     volatile uint64_t *row_fb64 = (volatile uint64_t *)((volatile uint32_t *)(uintptr_t)gop->Mode->FrameBufferBase + (size_t)y * pps);
                     const EFI_GRAPHICS_OUTPUT_BLT_PIXEL *row_s = src + (size_t)y * sw;
@@ -774,7 +846,7 @@ static void fade_to_black(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop,
                 gop->Blt(gop, scratch, EfiBltBufferToVideo, 0, 0, 0, 0, sw, sh, (UINTN)sw * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
             }
         }
-        gBS->Stall(8000); /* ~8ms frame pacing cap (~120Hz max if VRAM is fast, skipped over if VRAM is slow) */
+        gBS->Stall(8000);
     }
 
     fill_black_fast(gop, sw, sh);
@@ -789,11 +861,9 @@ static UINT32 pick_exact_gop_mode(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, UINT32 targ
         if (gop->QueryMode(gop, m, &sz, &info) != EFI_SUCCESS || !info) continue;
         if (info->PixelFormat <= PixelBltOnly) {
             uint64_t score = (uint64_t)info->HorizontalResolution * info->VerticalResolution;
-            /* Strongly prefer the exact image resolution so display is 1:1 pixel-accurate */
             if (info->HorizontalResolution == target_w && info->VerticalResolution == target_h) {
                 score += 1000000000ULL;
             }
-            /* Prefer direct linear framebuffer pixel layouts */
             if (info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor ||
                 info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor) {
                 score += 100000ULL;
@@ -808,6 +878,24 @@ static UINT32 pick_exact_gop_mode(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, UINT32 targ
         efi_free(info);
     }
     return best_mode;
+}
+
+static int poll_key(EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *conin_ex,
+                    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *conin,
+                    EFI_INPUT_KEY *out_key) {
+    if (conin_ex && conin_ex->ReadKeyStrokeEx) {
+        EFI_KEY_DATA kd;
+        if (conin_ex->ReadKeyStrokeEx(conin_ex, &kd) == EFI_SUCCESS) {
+            *out_key = kd.Key;
+            return 1;
+        }
+    }
+    if (conin && conin->ReadKeyStroke) {
+        if (conin->ReadKeyStroke(conin, out_key) == EFI_SUCCESS) {
+            return 1;
+        }
+    }
+    return 0;
 }
 
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
@@ -828,6 +916,21 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     CHAR16 *win_candidates[] = {
         L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
     };
+
+    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *conin = SystemTable->ConIn;
+    EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *conin_ex = NULL;
+    if (SystemTable->ConsoleInHandle) {
+        gBS->HandleProtocol(SystemTable->ConsoleInHandle, &gTextInputExGuid, (void **)&conin_ex);
+    }
+    if (!conin_ex) {
+        gBS->LocateProtocol(&gTextInputExGuid, NULL, (void **)&conin_ex);
+    }
+
+    /* Drain stale POST keys BEFORE drawing the selector screen — never discard keys after display! */
+    {
+        EFI_INPUT_KEY dummy = {0, 0};
+        for (int k = 0; k < 16 && poll_key(conin_ex, conin, &dummy); k++) {}
+    }
 
     EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = NULL;
     if (gBS->LocateProtocol(&gGopGuid, NULL, (void **)&gop) != EFI_SUCCESS || !gop || !gop->Mode) {
@@ -860,19 +963,28 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         efi_free(cfg);
     }
 
-    /* Decode default image FIRST so we know its EXACT pixel dimensions before choosing GOP mode */
-    CHAR16 *first_path  = (selected == 1) ? L"\\EFI\\GrubM4X\\Car-2.png" : L"\\EFI\\GrubM4X\\Car-1.png";
-    CHAR16 *second_path = (selected == 1) ? L"\\EFI\\GrubM4X\\Car-1.png" : L"\\EFI\\GrubM4X\\Car-2.png";
+    CHAR16 *first_png  = (selected == 1) ? L"\\EFI\\GrubM4X\\Car-2.png"  : L"\\EFI\\GrubM4X\\Car-1.png";
+    CHAR16 *first_raw  = (selected == 1) ? L"\\EFI\\GrubM4X\\Car-2.gm4x" : L"\\EFI\\GrubM4X\\Car-1.gm4x";
+    CHAR16 *second_png = (selected == 1) ? L"\\EFI\\GrubM4X\\Car-1.png"  : L"\\EFI\\GrubM4X\\Car-2.png";
+    CHAR16 *second_raw = (selected == 1) ? L"\\EFI\\GrubM4X\\Car-1.gm4x" : L"\\EFI\\GrubM4X\\Car-2.gm4x";
 
+    /* Determine exact image dimensions (fast via .gm4x header if present, else decode .png) */
+    UINT32 img_w = 0, img_h = 0;
     gm4x_image_t first_img = {0};
-    if (decode_png_from_vol(root, first_path, &first_img) != 0 || !first_img.rgba) {
-        root->Close(root);
-        launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
-        return 1;
+    int have_first_img = 0;
+    if (load_raw_header_dims(root, first_raw, first_png, &img_w, &img_h) != 0) {
+        if (decode_png_from_vol(root, first_png, &first_img) != 0 || !first_img.rgba) {
+            root->Close(root);
+            launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
+            return 1;
+        }
+        img_w = first_img.width;
+        img_h = first_img.height;
+        have_first_img = 1;
     }
 
-    /* Switch GOP to EXACT image resolution (e.g. 1920x1080) if supported by display firmware */
-    UINT32 exact_mode = pick_exact_gop_mode(gop, first_img.width, first_img.height);
+    /* Switch GOP to EXACT image resolution (e.g. 1920x1080) */
+    UINT32 exact_mode = pick_exact_gop_mode(gop, img_w, img_h);
     if (exact_mode != gop->Mode->Mode) {
         gop->SetMode(gop, exact_mode);
     }
@@ -881,8 +993,21 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     UINT32 sh = gop->Mode->Info->VerticalResolution;
     UINT32 pps = gop->Mode->Info->PixelsPerScanLine;
 
-    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *first_buf = image_to_gop(&first_img, sw, sh);
-    efi_free(first_img.rgba);
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *first_buf = NULL;
+    if (!have_first_img) {
+        first_buf = try_load_raw_frame(root, first_raw, first_png, sw, sh);
+    }
+    if (!first_buf) {
+        if (!have_first_img) {
+            if (decode_png_from_vol(root, first_png, &first_img) != 0 || !first_img.rgba) {
+                root->Close(root);
+                launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
+                return 1;
+            }
+        }
+        first_buf = image_to_gop(&first_img, sw, sh);
+        efi_free(first_img.rgba);
+    }
     if (!first_buf) {
         root->Close(root);
         launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
@@ -890,11 +1015,14 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
     blit_full_fast(gop, first_buf, sw, sh);
 
-    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *second_buf = NULL;
-    gm4x_image_t second_img = {0};
-    if (decode_png_from_vol(root, second_path, &second_img) == 0 && second_img.rgba) {
-        second_buf = image_to_gop(&second_img, sw, sh);
-        efi_free(second_img.rgba);
+    /* Load second frame cleanly (~15ms via .gm4x cache, else .png) */
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *second_buf = try_load_raw_frame(root, second_raw, second_png, sw, sh);
+    if (!second_buf) {
+        gm4x_image_t second_img = {0};
+        if (decode_png_from_vol(root, second_png, &second_img) == 0 && second_img.rgba) {
+            second_buf = image_to_gop(&second_img, sw, sh);
+            efi_free(second_img.rgba);
+        }
     }
     root->Close(root);
 
@@ -903,7 +1031,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     if (!buf_left) buf_left = first_buf;
     if (!buf_right) buf_right = first_buf;
 
-    /* Calibrate RDTSC (~5ms) for accurate real-time animation & timeout regardless of timer IRQ quirks */
+    /* Calibrate RDTSC (~5ms) */
     uint64_t t0 = read_tsc();
     gBS->Stall(5000);
     uint64_t t1 = read_tsc();
@@ -914,43 +1042,16 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     int direct_fb = check_direct_fb(gop, &is_rgb);
     volatile uint32_t *fb = (volatile uint32_t *)(uintptr_t)gop->Mode->FrameBufferBase;
 
-    size_t n_fast_spans = 0, n_clean_spans = 0;
+    size_t n_fast_spans = 0;
     gm4x_span_t *fast_spans = NULL;
-    gm4x_span_t *clean_spans = NULL;
-    if (buf_left != buf_right) {
-        fast_spans  = build_diff_spans(buf_left, buf_right, sw, sh, pps, 14, &n_fast_spans);
-        clean_spans = build_diff_spans(buf_left, buf_right, sw, sh, pps, 3, &n_clean_spans);
-    }
+    int spans_built = 0;
 
     EFI_GRAPHICS_OUTPUT_BLT_PIXEL *blt_scratch = NULL;
     if (!direct_fb) {
         blt_scratch = (EFI_GRAPHICS_OUTPUT_BLT_PIXEL *)efi_alloc((size_t)sw * sh * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
     }
 
-    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *conin = SystemTable->ConIn;
-    int early_key_cancelled_timer = 0;
-    /* Drain only stale Enter/carriage-return buffered from POST without dropping early arrow keys */
-    if (conin) {
-        EFI_INPUT_KEY stale = {0, 0};
-        for (int k = 0; k < 8 && conin->ReadKeyStroke(conin, &stale) == EFI_SUCCESS; k++) {
-            if (stale.ScanCode == 0x04) {
-                selected = 0;
-                early_key_cancelled_timer = 1;
-                blit_full_fast(gop, buf_left, sw, sh);
-            } else if (stale.ScanCode == 0x03) {
-                selected = 1;
-                early_key_cancelled_timer = 1;
-                blit_full_fast(gop, buf_right, sw, sh);
-            }
-        }
-    }
-
-    EFI_EVENT timer_ev = NULL;
-    int timer_active = (timeout_ms > 0) && !early_key_cancelled_timer;
-    if (gBS->CreateEvent(EVT_TIMER, 0, NULL, NULL, &timer_ev) == EFI_SUCCESS && timer_ev) {
-        gBS->SetTimer(timer_ev, TimerPeriodic, 100000ULL /* 10ms */);
-    }
-
+    int timer_active = (timeout_ms > 0);
     int animating = 0;
     int start_pos = (selected == 1) ? 256 : 0;
     int cur_pos   = start_pos;
@@ -961,12 +1062,17 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     uint64_t idle_t0 = read_tsc();
     uint64_t timeout_tsc = (uint64_t)timeout_ms * tsc_per_ms;
 
+    /* Direct 8ms polling loop — immune to Insyde WaitForKey event dropouts */
     for (;;) {
         EFI_INPUT_KEY key = {0, 0};
-        while (conin && conin->ReadKeyStroke(conin, &key) == EFI_SUCCESS) {
+        while (poll_key(conin_ex, conin, &key)) {
             if (key.ScanCode == 0x04 /* LEFT */) {
                 timer_active = 0;
                 if (selected != 0) {
+                    if (!spans_built && direct_fb && buf_left != buf_right) {
+                        fast_spans = build_diff_spans(buf_left, buf_right, sw, sh, pps, 14, &n_fast_spans);
+                        spans_built = 1;
+                    }
                     selected = 0;
                     start_pos = cur_pos;
                     tgt_pos = 0;
@@ -976,6 +1082,10 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             } else if (key.ScanCode == 0x03 /* RIGHT */) {
                 timer_active = 0;
                 if (selected != 1) {
+                    if (!spans_built && direct_fb && buf_left != buf_right) {
+                        fast_spans = build_diff_spans(buf_left, buf_right, sw, sh, pps, 14, &n_fast_spans);
+                        spans_built = 1;
+                    }
                     selected = 1;
                     start_pos = cur_pos;
                     tgt_pos = 256;
@@ -995,11 +1105,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                 cur_pos = tgt_pos;
                 animating = 0;
                 const EFI_GRAPHICS_OUTPUT_BLT_PIXEL *dst_buf = (tgt_pos == 0) ? buf_left : buf_right;
-                if (direct_fb && clean_spans) {
-                    write_exact_spans(fb, is_rgb, dst_buf, clean_spans, n_clean_spans);
-                } else {
-                    blit_full_fast(gop, dst_buf, sw, sh);
-                }
+                blit_full_fast(gop, dst_buf, sw, sh);
             } else {
                 uint32_t t = (uint32_t)((dt * 256ULL) / fade_tsc);
                 if (t > 256) t = 256;
@@ -1035,7 +1141,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                         gop->Blt(gop, blt_scratch, EfiBltBufferToVideo, 0, 0, 0, 0, sw, sh, (UINTN)sw * sizeof(EFI_GRAPHICS_OUTPUT_BLT_PIXEL));
                     }
                 }
-                gBS->Stall(4000); /* pace cleanly ~4ms without hammering uncached VRAM */
+                gBS->Stall(4000);
                 continue;
             }
         }
@@ -1044,29 +1150,19 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             goto boot_selected;
         }
 
-        if (timer_ev && conin && conin->WaitForKey) {
-            EFI_EVENT events[2] = { conin->WaitForKey, timer_ev };
-            UINTN idx = 0;
-            gBS->WaitForEvent(2, events, &idx);
-        } else {
-            gBS->Stall(10000);
-        }
+        gBS->Stall(8000);
     }
 
 boot_selected:
     {
         const EFI_GRAPHICS_OUTPUT_BLT_PIXEL *chosen_buf = (selected == 0) ? buf_left : buf_right;
         if (animating && buf_left != buf_right) {
-            if (direct_fb && clean_spans) write_exact_spans(fb, is_rgb, chosen_buf, clean_spans, n_clean_spans);
-            else blit_full_fast(gop, chosen_buf, sw, sh);
+            blit_full_fast(gop, chosen_buf, sw, sh);
         }
-        /* Gradual medium-fast fade to black on selection */
         fade_to_black(gop, chosen_buf, blt_scratch, sw, sh, pps, direct_fb, is_rgb, fade_out_ms, tsc_per_ms);
     }
 
-    if (timer_ev) gBS->CloseEvent(timer_ev);
     if (fast_spans) efi_free(fast_spans);
-    if (clean_spans) efi_free(clean_spans);
     if (blt_scratch) efi_free(blt_scratch);
     if (buf_left && buf_left != first_buf) efi_free(buf_left);
     if (buf_right && buf_right != first_buf) efi_free(buf_right);

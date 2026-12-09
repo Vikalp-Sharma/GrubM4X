@@ -36,6 +36,31 @@ install -m 0644 "${SRC_DIR}/Car-1.png" "${EFI_DST}/Car-1.png"
 install -m 0644 "${SRC_DIR}/Car-2.png" "${EFI_DST}/Car-2.png"
 install -m 0644 "${SRC_DIR}/grubm4x.cfg" "${EFI_DST}/grubm4x.cfg"
 
+# Pre-generate lossless .gm4x fast-load frame cache for instant UEFI startup (~30ms)
+python3 - "${EFI_DST}" <<'PY'
+import os, struct, sys
+from PIL import Image
+
+dst_dir = sys.argv[1]
+for name in ("Car-1", "Car-2"):
+    png_path = os.path.join(dst_dir, f"{name}.png")
+    raw_path = os.path.join(dst_dir, f"{name}.gm4x")
+    png_sz = os.path.getsize(png_path)
+    im = Image.open(png_path).convert("RGB")
+    w, h = im.size
+    rgb = im.tobytes()
+    # Convert RGB -> BGR24 for 1:1 GOP loading without zlib decode delay on boot
+    bgr = bytearray(len(rgb))
+    bgr[0::3] = rgb[2::3]
+    bgr[1::3] = rgb[1::3]
+    bgr[2::3] = rgb[0::3]
+    with open(raw_path, "wb") as f:
+        f.write(struct.pack("<4sIII", b"GM4X", w, h, png_sz))
+        f.write(bgr)
+    os.chmod(raw_path, 0o644)
+    print(f"[*] Cached {raw_path} ({w}x{h}, {os.path.getsize(raw_path)} bytes)")
+PY
+
 # Preserve original /etc/default/grub once
 if [ ! -f "${ORIG_BACKUP}" ]; then
   if [ -f /boot/grub2/themes/GrubM4X/grub.default.orig ]; then
