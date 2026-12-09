@@ -644,8 +644,11 @@ static EFI_STATUS launch_efi_on_any_fs(EFI_HANDLE self_dev, CHAR16 *const *candi
                 if (!fdp) continue;
 
                 EFI_HANDLE child = NULL;
-                /* Use BootPolicy=FALSE for direct UEFI chainloading; fallback to buffer load if needed */
-                EFI_STATUS st = gBS->LoadImage(FALSE, gImageHandle, fdp, NULL, 0, &child);
+                /* Try standard firmware BootPolicy first, then direct buffer/chainload fallback */
+                EFI_STATUS st = gBS->LoadImage(TRUE, gImageHandle, fdp, NULL, 0, &child);
+                if (st != EFI_SUCCESS || !child) {
+                    st = gBS->LoadImage(FALSE, gImageHandle, fdp, NULL, 0, &child);
+                }
                 if (st != EFI_SUCCESS || !child) {
                     size_t elen = 0;
                     uint8_t *ebuf = read_file_from_vol(root, candidates[c], &elen);
@@ -883,8 +886,10 @@ static UINT32 pick_exact_gop_mode(EFI_GRAPHICS_OUTPUT_PROTOCOL *gop, UINT32 targ
 static int poll_key(EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *conin_ex,
                     EFI_SIMPLE_TEXT_INPUT_PROTOCOL *conin,
                     EFI_INPUT_KEY *out_key) {
+    out_key->ScanCode = 0;
+    out_key->UnicodeChar = 0;
     if (conin_ex && conin_ex->ReadKeyStrokeEx) {
-        EFI_KEY_DATA kd;
+        EFI_KEY_DATA kd = {{0, 0}, {0, 0}};
         if (conin_ex->ReadKeyStrokeEx(conin_ex, &kd) == EFI_SUCCESS) {
             *out_key = kd.Key;
             return 1;
@@ -896,6 +901,22 @@ static int poll_key(EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *conin_ex,
         }
     }
     return 0;
+}
+
+static uint64_t calibrate_tsc_per_ms(void) {
+    /* Take minimum of 3 x 2ms stalls so firmware SMI interrupts cannot skew timing */
+    uint64_t best_delta = ~0ULL;
+    for (int i = 0; i < 3; i++) {
+        uint64_t t0 = read_tsc();
+        gBS->Stall(2000);
+        uint64_t t1 = read_tsc();
+        if (t1 > t0) {
+            uint64_t d = t1 - t0;
+            if (d < best_delta) best_delta = d;
+        }
+    }
+    if (best_delta == ~0ULL || best_delta < 2000ULL) return 2000000ULL;
+    return best_delta / 2ULL;
 }
 
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
@@ -921,9 +942,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_SIMPLE_TEXT_INPUT_EX_PROTOCOL *conin_ex = NULL;
     if (SystemTable->ConsoleInHandle) {
         gBS->HandleProtocol(SystemTable->ConsoleInHandle, &gTextInputExGuid, (void **)&conin_ex);
-    }
-    if (!conin_ex) {
-        gBS->LocateProtocol(&gTextInputExGuid, NULL, (void **)&conin_ex);
     }
 
     /* Drain stale POST keys BEFORE drawing the selector screen — never discard keys after display! */
@@ -1031,12 +1049,8 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     if (!buf_left) buf_left = first_buf;
     if (!buf_right) buf_right = first_buf;
 
-    /* Calibrate RDTSC (~5ms) */
-    uint64_t t0 = read_tsc();
-    gBS->Stall(5000);
-    uint64_t t1 = read_tsc();
-    uint64_t tsc_per_ms = (t1 > t0) ? ((t1 - t0) / 5ULL) : 2000000ULL;
-    if (tsc_per_ms == 0) tsc_per_ms = 2000000ULL;
+    /* Calibrate RDTSC (min of 3 x 2ms stalls to reject SMI spikes) */
+    uint64_t tsc_per_ms = calibrate_tsc_per_ms();
 
     int is_rgb = 0;
     int direct_fb = check_direct_fb(gop, &is_rgb);
@@ -1170,8 +1184,10 @@ boot_selected:
 
     if (selected == 0) {
         launch_efi_on_any_fs(loaded->DeviceHandle, win_candidates, 1);
+        launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
     } else {
         launch_efi_on_any_fs(loaded->DeviceHandle, fed_candidates, 5);
+        launch_efi_on_any_fs(loaded->DeviceHandle, win_candidates, 1);
     }
 
     return 1;
