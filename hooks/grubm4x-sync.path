@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch Fedora Shim, GRUB Config, and Kernel Entries for GrubM4X Auto-Sync
+ConditionPathExists=/boot/efi/EFI/GrubM4X/grubm4x.efi
+
+[Path]
+PathModified=/boot/efi/EFI/fedora/shim.efi
+PathChanged=/boot/efi/EFI/fedora
+PathChanged=/boot/loader/entries
+PathModified=/etc/default/grub
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Sync GrubM4X UEFI Selector and Latest Fedora Kernel
+ConditionPathExists=/boot/efi/EFI/GrubM4X/grubm4x.efi
+ConditionDirectoryNotEmpty=/boot/loader/entries
+After=local-fs.target boot-efi.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/grubm4x-sync --quiet
+
+[Install]
+WantedBy=multi-user.target

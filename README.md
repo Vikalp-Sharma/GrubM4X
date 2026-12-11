@@ -60,7 +60,23 @@ sudo ./install.sh
 What [`install.sh`](install.sh) does:
 1. Rebuilds `grubm4x.efi` cleanly if `x86_64-w64-mingw32-gcc` is present.
 2. Installs `grubm4x.efi`, `Car-1.png`, `Car-2.png`, and `grubm4x.cfg` into `/boot/efi/EFI/GrubM4X/`.
-3. Backs up `/etc/default/grub` and `/boot/efi/EFI/fedora/shim.efi`, configures Fedora GRUB for silent zero-flash handoff, and places `grubm4x.efi` at the active OS boot entry (`\EFI\fedora\shim.efi`) so HP/Insyde firmware cannot skip it by reordering custom NVRAM entries.
+3. Installs [`sync.sh`](sync.sh) to `/usr/local/sbin/grubm4x-sync`, kernel hook [`99z-grubm4x-sync.install`](hooks/99z-grubm4x-sync.install) to `/etc/kernel/install.d/`, and systemd units [`grubm4x-sync.path`](hooks/grubm4x-sync.path) + [`grubm4x-sync.service`](hooks/grubm4x-sync.service).
+4. Runs initial sync (`grubm4x-sync --force`): preserves `/etc/default/grub` and `/boot/efi/EFI/fedora/shim.efi`, generates lossless `.gm4x` caches, sets the latest Fedora kernel as default (`BLS` + `grubenv` + `grub.cfg`), configures silent zero-flash GRUB handoff, and places `grubm4x.efi` at `\EFI\fedora\shim.efi` so HP/Insyde firmware cannot skip it.
+
+---
+
+## Automatic Kernel & Shim Sync
+
+[`sync.sh`](sync.sh) (`/usr/local/sbin/grubm4x-sync`) keeps **GrubM4X** automatically synchronized across Fedora kernel upgrades and `shim-x64` package updates:
+
+- **Kernel install / remove hook (`/etc/kernel/install.d/99z-grubm4x-sync.install`)**: Automatically updates `/boot/loader/entries/*.conf` titles, switches `grubby --set-default` and `grubenv` (`saved_entry`) to the newest installed kernel, and regenerates `/boot/grub2/grub.cfg` when needed.
+- **Systemd path & boot watcher (`grubm4x-sync.path` / `grubm4x-sync.service`)**: Watches `/boot/efi/EFI/fedora/shim.efi`, `/boot/loader/entries`, and `/etc/default/grub`. If a Fedora `shim-x64` update overwrites `shim.efi`, it backs up the new upstream shim to `/boot/efi/EFI/GrubM4X/shim.efi.orig` and immediately restores `grubm4x.efi`.
+
+Run manually at any time with:
+
+```bash
+sudo grubm4x-sync --force
+```
 
 ---
 
@@ -88,10 +104,15 @@ GrubM4X/
 ├── src/
 │   ├── grubm4x.c      # Standalone UEFI GOP boot selector & crossfade engine
 │   └── png_decode.h   # Freestanding RFC-1951 inflate + PNG decoder
+├── hooks/
+│   ├── 99z-grubm4x-sync.install # Kernel add/remove auto-sync hook
+│   ├── grubm4x-sync.path        # Watches shim.efi, BLS entries & grub config
+│   └── grubm4x-sync.service     # Oneshot sync unit
 ├── grubm4x.efi        # Precompiled x86_64 UEFI application
 ├── grubm4x.cfg        # Default side, silent timeout & transition duration
-├── install.sh         # Automated ESP & UEFI BootOrder installer
-├── uninstall.sh       # Cleanly removes UEFI entry and restores GRUB
+├── install.sh         # Automated ESP, UEFI BootOrder & hook installer
+├── sync.sh            # Idempotent kernel, grub.cfg, cache & shim syncer
+├── uninstall.sh       # Cleanly removes UEFI entry, hooks & restores GRUB
 ├── README.md          # Documentation
 └── LICENSE            # Proprietary All-Rights-Reserved license
 ```

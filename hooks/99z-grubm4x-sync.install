@@ -1,0 +1,12 @@
+#!/usr/bin/bash
+COMMAND="$1"
+
+case "$COMMAND" in
+    add|remove)
+        if [ -x /usr/local/sbin/grubm4x-sync ]; then
+            /usr/local/sbin/grubm4x-sync --quiet || true
+        fi
+        ;;
+    *)
+        ;;
+esac

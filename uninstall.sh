@@ -8,6 +8,13 @@ if [ "${EUID}" -ne 0 ]; then
   exec sudo -E bash "$0" "$@"
 fi
 
+systemctl disable --now grubm4x-sync.path grubm4x-sync.service 2>/dev/null || true
+rm -f /etc/systemd/system/grubm4x-sync.path \
+      /etc/systemd/system/grubm4x-sync.service \
+      /etc/kernel/install.d/99z-grubm4x-sync.install \
+      /usr/local/sbin/grubm4x-sync
+systemctl daemon-reload 2>/dev/null || true
+
 while IFS= read -r boot_id; do
   [ -n "${boot_id}" ] && efibootmgr -b "${boot_id}" -B >/dev/null
 done < <(efibootmgr | awk '/GrubM4X/{ if (match($1, /Boot([0-9A-Fa-f]{4})/, m)) print m[1] }')
