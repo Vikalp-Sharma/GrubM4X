@@ -19,7 +19,8 @@ if [ ! -d /sys/firmware/efi ]; then
   exit 1
 fi
 
-if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 && [ -f "${SRC_DIR}/src/grubm4x.c" ]; then
+if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1 && [ -f "${SRC_DIR}/src/grubm4x.c" ] && \
+   { [ ! -f "${SRC_DIR}/grubm4x.efi" ] || [ "${SRC_DIR}/src/grubm4x.c" -nt "${SRC_DIR}/grubm4x.efi" ] || [ "${SRC_DIR}/src/png_decode.h" -nt "${SRC_DIR}/grubm4x.efi" ]; }; then
   echo "[*] Building grubm4x.efi..."
   x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -ffreestanding -fno-stack-protector -mno-stack-arg-probe \
     -nostdlib -Wl,--subsystem,10 -e efi_main \
