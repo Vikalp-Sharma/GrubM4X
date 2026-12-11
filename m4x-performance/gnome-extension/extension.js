@@ -190,24 +190,28 @@ export default class M4XPowerModeExtension extends Extension {
                 self._m4xItem.destroy();
                 self._m4xItem = null;
             }
-            self._m4xItem = new PopupMenu.PopupImageMenuItem(
+            const m4xItem = new PopupMenu.PopupImageMenuItem(
                 'M4X',
                 'power-profile-performance-symbolic'
             );
-            self._m4xItem.connect('activate', () => {
+            m4xItem.connect('destroy', () => {
+                if (self._m4xItem === m4xItem)
+                    self._m4xItem = null;
+            });
+            m4xItem.connect('activate', () => {
                 self._switchTuneD('M4X');
             });
-            this._profileSection.addMenuItem(self._m4xItem, 0);
+            self._m4xItem = m4xItem;
+            this._profileSection.addMenuItem(m4xItem, 0);
             this.menuEnabled = this._profileItems.size + 1 > 2;
         };
 
         toggle._sync = function () {
-            self._origSync.call(this);
-
-            if (!this.visible)
-                return;
-
             if (self._isM4X) {
+                this.visible = this._proxy?.g_name_owner !== null;
+                if (!this.visible)
+                    return;
+
                 for (const [, item] of this._profileItems)
                     item.setOrnament(PopupMenu.Ornament.NONE);
                 self._m4xItem?.setOrnament(PopupMenu.Ornament.CHECK);
@@ -217,7 +221,9 @@ export default class M4XPowerModeExtension extends Extension {
                 });
                 this.checked = true;
             } else {
-                self._m4xItem?.setOrnament(PopupMenu.Ornament.NONE);
+                self._origSync.call(this);
+                if (this.visible)
+                    self._m4xItem?.setOrnament(PopupMenu.Ornament.NONE);
             }
         };
 
