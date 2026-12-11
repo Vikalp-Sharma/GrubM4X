@@ -9,6 +9,10 @@ ORIG_BACKUP="${EFI_DST}/grub.default.orig"
 SYNC_BIN="/usr/local/sbin/grubm4x-sync"
 KERNEL_HOOK="/etc/kernel/install.d/99z-grubm4x-sync.install"
 SYSTEMD_DIR="/etc/systemd/system"
+M4X_PERF_BIN="/usr/local/bin/m4x-perf"
+M4X_TUNED_DIR="/etc/tuned/profiles/M4X"
+M4X_EXT_UUID="m4x-power-mode@vikalp"
+M4X_EXT_DIR="/usr/share/gnome-shell/extensions/${M4X_EXT_UUID}"
 
 if [ "${EUID}" -ne 0 ]; then
   exec sudo -E bash "$0" "$@"
@@ -49,7 +53,7 @@ if [ ! -f "${ORIG_BACKUP}" ] && [ -f "${GRUB_DEFAULT_FILE}" ]; then
 fi
 
 # Install runtime sync helper and automatic kernel/systemd hooks
-install -d -m 0755 /usr/local/sbin /etc/kernel/install.d "${SYSTEMD_DIR}"
+install -d -m 0755 /usr/local/sbin /usr/local/bin /etc/kernel/install.d "${SYSTEMD_DIR}" /etc/udev/rules.d /usr/lib/systemd/system-sleep
 install -m 0755 "${SRC_DIR}/sync.sh" "${SYNC_BIN}"
 install -m 0755 "${SRC_DIR}/hooks/99z-grubm4x-sync.install" "${KERNEL_HOOK}"
 install -m 0644 "${SRC_DIR}/hooks/grubm4x-sync.service" "${SYSTEMD_DIR}/grubm4x-sync.service"
@@ -66,11 +70,78 @@ if [ ! -f "${FEDORA_SHIM}" ]; then
   efibootmgr -c -d "/dev/${DISK_NAME}" -p "${PART_NUM}" -L "GrubM4X" -l '\EFI\GrubM4X\grubm4x.efi'
 fi
 
+# Install M4X maximum performance mode bundle
+if [ -d "${SRC_DIR}/m4x-performance" ]; then
+  echo "[*] Installing M4X Maximum Performance Mode..."
+  rm -rf /etc/tuned/profiles/max-performance
+  install -d -m 0755 "${M4X_TUNED_DIR}"
+  install -m 0755 "${SRC_DIR}/m4x-performance/m4x-perf.sh" "${M4X_PERF_BIN}"
+  install -m 0644 "${SRC_DIR}/m4x-performance/tuned.conf" "${M4X_TUNED_DIR}/tuned.conf"
+  install -m 0755 "${SRC_DIR}/m4x-performance/script.sh" "${M4X_TUNED_DIR}/script.sh"
+  install -m 0644 "${SRC_DIR}/m4x-performance/m4x-perf.service" "${SYSTEMD_DIR}/m4x-perf.service"
+  install -m 0644 "${SRC_DIR}/m4x-performance/m4x-perf.timer" "${SYSTEMD_DIR}/m4x-perf.timer"
+  install -m 0644 "${SRC_DIR}/m4x-performance/99-m4x-perf.rules" /etc/udev/rules.d/99-m4x-perf.rules
+  install -m 0755 "${SRC_DIR}/m4x-performance/m4x-perf-sleep" /usr/lib/systemd/system-sleep/m4x-perf
+
+  # Keep GNOME's stock Performance profile mapped to throughput-performance
+  # so M4X appears as a dedicated top tier via m4x-power-mode@vikalp.
+  if [ -f /etc/tuned/ppd.conf.orig ]; then
+    mv -f /etc/tuned/ppd.conf.orig /etc/tuned/ppd.conf
+  fi
+
+  if [ -d "${SRC_DIR}/m4x-performance/gnome-extension" ]; then
+    install -d -m 0755 "${M4X_EXT_DIR}"
+    install -m 0644 "${SRC_DIR}/m4x-performance/gnome-extension/metadata.json" "${M4X_EXT_DIR}/metadata.json"
+    install -m 0644 "${SRC_DIR}/m4x-performance/gnome-extension/extension.js" "${M4X_EXT_DIR}/extension.js"
+
+    TARGET_USER="${SUDO_USER:-$(logname 2>/dev/null || true)}"
+    if [ -n "${TARGET_USER}" ] && [ "${TARGET_USER}" != "root" ]; then
+      TARGET_UID="$(id -u "${TARGET_USER}" 2>/dev/null || true)"
+      BUS_ADDR="${DBUS_SESSION_BUS_ADDRESS:-}"
+      if [ -z "${BUS_ADDR}" ] && [ -n "${TARGET_UID}" ] && [ -S "/run/user/${TARGET_UID}/bus" ]; then
+        BUS_ADDR="unix:path=/run/user/${TARGET_UID}/bus"
+      fi
+      if [ -n "${BUS_ADDR}" ] && [ -n "${TARGET_UID}" ]; then
+        sudo -u "${TARGET_USER}" \
+          XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
+          DBUS_SESSION_BUS_ADDRESS="${BUS_ADDR}" \
+          gnome-extensions enable "${M4X_EXT_UUID}" >/dev/null 2>&1 || true
+
+        sudo -u "${TARGET_USER}" \
+          XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
+          DBUS_SESSION_BUS_ADDRESS="${BUS_ADDR}" \
+          python3 - "${M4X_EXT_UUID}" <<'PY' >/dev/null 2>&1 || true
+import ast, subprocess, sys
+uuid = sys.argv[1]
+for key, add in [("enabled-extensions", True), ("disabled-extensions", False)]:
+    raw = subprocess.check_output(["gsettings", "get", "org.gnome.shell", key], text=True).strip()
+    if raw.startswith("@as "):
+        raw = "[]"
+    items = list(ast.literal_eval(raw))
+    if add and uuid not in items:
+        items.append(uuid)
+        subprocess.check_call(["gsettings", "set", "org.gnome.shell", key, repr(items)])
+    elif not add and uuid in items:
+        items = [x for x in items if x != uuid]
+        subprocess.check_call(["gsettings", "set", "org.gnome.shell", key, repr(items)])
+PY
+      fi
+    fi
+  fi
+
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+fi
+
 systemctl daemon-reload
 systemctl enable grubm4x-sync.path grubm4x-sync.service >/dev/null
 systemctl restart grubm4x-sync.path >/dev/null
 
-echo "[+] GrubM4X installed cleanly with automatic kernel & shim sync!"
+if [ -x "${M4X_PERF_BIN}" ]; then
+  systemctl try-restart tuned-ppd.service >/dev/null 2>&1 || true
+  "${M4X_PERF_BIN}" enable
+fi
+
+echo "[+] GrubM4X installed cleanly with automatic kernel/shim sync and M4X performance mode!"
 echo "    Left Arrow  (Car-1.png) -> Windows"
 echo "    Right Arrow (Car-2.png) -> Fedora (Default)"
 echo "    Enter                   -> Boot selected OS"

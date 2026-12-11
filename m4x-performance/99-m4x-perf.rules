@@ -1,0 +1,1 @@
+ACTION=="change", SUBSYSTEM=="power_supply", TEST=="/etc/tuned/m4x-mode.enabled", RUN+="/usr/bin/systemctl start --no-block m4x-perf.service"

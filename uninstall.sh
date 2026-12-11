@@ -8,12 +8,44 @@ if [ "${EUID}" -ne 0 ]; then
   exec sudo -E bash "$0" "$@"
 fi
 
-systemctl disable --now grubm4x-sync.path grubm4x-sync.service 2>/dev/null || true
+if [ -x /usr/local/bin/m4x-perf ]; then
+  /usr/local/bin/m4x-perf disable >/dev/null 2>&1 || true
+fi
+
+TARGET_USER="${SUDO_USER:-$(logname 2>/dev/null || true)}"
+if [ -n "${TARGET_USER}" ] && [ "${TARGET_USER}" != "root" ]; then
+  TARGET_UID="$(id -u "${TARGET_USER}" 2>/dev/null || true)"
+  BUS_ADDR="${DBUS_SESSION_BUS_ADDRESS:-}"
+  if [ -z "${BUS_ADDR}" ] && [ -n "${TARGET_UID}" ] && [ -S "/run/user/${TARGET_UID}/bus" ]; then
+    BUS_ADDR="unix:path=/run/user/${TARGET_UID}/bus"
+  fi
+  if [ -n "${BUS_ADDR}" ] && [ -n "${TARGET_UID}" ]; then
+    sudo -u "${TARGET_USER}" \
+      XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
+      DBUS_SESSION_BUS_ADDRESS="${BUS_ADDR}" \
+      gnome-extensions disable m4x-power-mode@vikalp >/dev/null 2>&1 || true
+  fi
+fi
+
+systemctl disable --now grubm4x-sync.path grubm4x-sync.service m4x-perf.timer m4x-perf.service 2>/dev/null || true
 rm -f /etc/systemd/system/grubm4x-sync.path \
       /etc/systemd/system/grubm4x-sync.service \
+      /etc/systemd/system/m4x-perf.timer \
+      /etc/systemd/system/m4x-perf.service \
       /etc/kernel/install.d/99z-grubm4x-sync.install \
-      /usr/local/sbin/grubm4x-sync
+      /usr/local/sbin/grubm4x-sync \
+      /usr/local/bin/m4x-perf \
+      /etc/udev/rules.d/99-m4x-perf.rules \
+      /usr/lib/systemd/system-sleep/m4x-perf \
+      /etc/tuned/m4x-mode.enabled
+rm -rf /etc/tuned/profiles/M4X \
+       /usr/share/gnome-shell/extensions/m4x-power-mode@vikalp
+if [ -f /etc/tuned/ppd.conf.orig ]; then
+  mv -f /etc/tuned/ppd.conf.orig /etc/tuned/ppd.conf
+fi
+udevadm control --reload-rules 2>/dev/null || true
 systemctl daemon-reload 2>/dev/null || true
+systemctl try-restart tuned-ppd.service 2>/dev/null || true
 
 while IFS= read -r boot_id; do
   [ -n "${boot_id}" ] && efibootmgr -b "${boot_id}" -B >/dev/null
@@ -42,4 +74,4 @@ fi
 
 grub2-mkconfig -o /boot/grub2/grub.cfg
 grub2-script-check /boot/grub2/grub.cfg
-echo "[+] GrubM4X uninstalled and GRUB/EFI restored cleanly."
+echo "[+] GrubM4X uninstalled and GRUB/EFI/TuneD restored cleanly."

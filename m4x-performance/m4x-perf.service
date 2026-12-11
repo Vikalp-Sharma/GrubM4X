@@ -1,0 +1,11 @@
+[Unit]
+Description=Enforce M4X Maximum Hardware Performance Mode
+ConditionPathExists=/etc/tuned/m4x-mode.enabled
+After=multi-user.target tuned.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/m4x-perf apply
+
+[Install]
+WantedBy=multi-user.target

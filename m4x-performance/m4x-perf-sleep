@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+case "${1:-}" in
+  post)
+    if [ -f /etc/tuned/m4x-mode.enabled ] && [ -x /usr/local/bin/m4x-perf ]; then
+      /usr/local/bin/m4x-perf apply
+    fi
+    ;;
+esac

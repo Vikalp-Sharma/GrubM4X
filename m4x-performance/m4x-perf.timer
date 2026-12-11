@@ -1,0 +1,11 @@
+[Unit]
+Description=Re-enforce M4X Fans, RAPL & Clocks Every 60s
+ConditionPathExists=/etc/tuned/m4x-mode.enabled
+
+[Timer]
+OnBootSec=20s
+OnUnitActiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

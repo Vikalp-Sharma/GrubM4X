@@ -1,0 +1,15 @@
+{
+  "name": "M4X Power Mode",
+  "description": "Adds M4X Maximum Performance mode directly to GNOME Quick Settings Power Mode menu.",
+  "uuid": "m4x-power-mode@vikalp",
+  "shell-version": [
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51",
+    "52"
+  ],
+  "version": 1
+}
