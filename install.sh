@@ -11,8 +11,32 @@ KERNEL_HOOK="/etc/kernel/install.d/99z-grubm4x-sync.install"
 SYSTEMD_DIR="/etc/systemd/system"
 M4X_PERF_BIN="/usr/local/bin/m4x-perf"
 M4X_TUNED_DIR="/etc/tuned/profiles/M4X"
+M4X_OLED_BIN="/usr/local/bin/m4x-oled"
+M4X_OLED_UNIT="/etc/systemd/user/m4x-oled.service"
 M4X_EXT_UUID="m4x-power-mode@vikalp"
 M4X_EXT_DIR="/usr/share/gnome-shell/extensions/${M4X_EXT_UUID}"
+
+TARGET_USER="${SUDO_USER:-$(logname 2>/dev/null || true)}"
+TARGET_UID=""
+TARGET_HOME=""
+BUS_ADDR=""
+if [ -n "${TARGET_USER}" ] && [ "${TARGET_USER}" != "root" ]; then
+  TARGET_UID="$(id -u "${TARGET_USER}" 2>/dev/null || true)"
+  TARGET_HOME="$(getent passwd "${TARGET_USER}" | cut -d: -f6 || true)"
+  BUS_ADDR="${DBUS_SESSION_BUS_ADDRESS:-}"
+  if [ -z "${BUS_ADDR}" ] && [ -n "${TARGET_UID}" ] && [ -S "/run/user/${TARGET_UID}/bus" ]; then
+    BUS_ADDR="unix:path=/run/user/${TARGET_UID}/bus"
+  fi
+fi
+
+run_target_user() {
+  [ -n "${TARGET_USER}" ] && [ -n "${TARGET_UID}" ] && [ -n "${BUS_ADDR}" ] || return 1
+  sudo -u "${TARGET_USER}" \
+    HOME="${TARGET_HOME}" \
+    XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
+    DBUS_SESSION_BUS_ADDRESS="${BUS_ADDR}" \
+    "$@"
+}
 
 if [ "${EUID}" -ne 0 ]; then
   exec sudo -E bash "$0" "$@"
@@ -94,23 +118,8 @@ if [ -d "${SRC_DIR}/m4x-performance" ]; then
     install -m 0644 "${SRC_DIR}/m4x-performance/gnome-extension/metadata.json" "${M4X_EXT_DIR}/metadata.json"
     install -m 0644 "${SRC_DIR}/m4x-performance/gnome-extension/extension.js" "${M4X_EXT_DIR}/extension.js"
 
-    TARGET_USER="${SUDO_USER:-$(logname 2>/dev/null || true)}"
-    if [ -n "${TARGET_USER}" ] && [ "${TARGET_USER}" != "root" ]; then
-      TARGET_UID="$(id -u "${TARGET_USER}" 2>/dev/null || true)"
-      BUS_ADDR="${DBUS_SESSION_BUS_ADDRESS:-}"
-      if [ -z "${BUS_ADDR}" ] && [ -n "${TARGET_UID}" ] && [ -S "/run/user/${TARGET_UID}/bus" ]; then
-        BUS_ADDR="unix:path=/run/user/${TARGET_UID}/bus"
-      fi
-      if [ -n "${BUS_ADDR}" ] && [ -n "${TARGET_UID}" ]; then
-        sudo -u "${TARGET_USER}" \
-          XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
-          DBUS_SESSION_BUS_ADDRESS="${BUS_ADDR}" \
-          gnome-extensions enable "${M4X_EXT_UUID}" >/dev/null 2>&1 || true
-
-        sudo -u "${TARGET_USER}" \
-          XDG_RUNTIME_DIR="/run/user/${TARGET_UID}" \
-          DBUS_SESSION_BUS_ADDRESS="${BUS_ADDR}" \
-          python3 - "${M4X_EXT_UUID}" <<'PY' >/dev/null 2>&1 || true
+    run_target_user gnome-extensions enable "${M4X_EXT_UUID}" >/dev/null 2>&1 || true
+    run_target_user python3 - "${M4X_EXT_UUID}" <<'PY' >/dev/null 2>&1 || true
 import ast, subprocess, sys
 uuid = sys.argv[1]
 for key, add in [("enabled-extensions", True), ("disabled-extensions", False)]:
@@ -125,11 +134,24 @@ for key, add in [("enabled-extensions", True), ("disabled-extensions", False)]:
         items = [x for x in items if x != uuid]
         subprocess.check_call(["gsettings", "set", "org.gnome.shell", key, repr(items)])
 PY
-      fi
-    fi
   fi
 
   udevadm control --reload-rules >/dev/null 2>&1 || true
+fi
+
+# Install GrubM4X OLED-like IPS display calibration bundle
+if [ -d "${SRC_DIR}/m4x-oled" ]; then
+  echo "[*] Installing GrubM4X OLED Display Calibration..."
+  install -d -m 0755 /etc/systemd/user /usr/share/color/icc/GrubM4X
+  install -m 0755 "${SRC_DIR}/m4x-oled/m4x-oled.py" "${M4X_OLED_BIN}"
+  install -m 0644 "${SRC_DIR}/m4x-oled/m4x-oled.service" "${M4X_OLED_UNIT}"
+  systemctl --global enable m4x-oled.service >/dev/null 2>&1 || true
+  if [ -n "${TARGET_HOME}" ]; then
+    rm -f "${TARGET_HOME}/.local/share/icc/BOE-eDP1-eDP-OLED.icc" \
+          "${TARGET_HOME}/.local/share/icc/build_oled_tune.py"
+  fi
+  run_target_user systemctl --user daemon-reload >/dev/null 2>&1 || true
+  "${M4X_OLED_BIN}" ensure >/dev/null 2>&1 || true
 fi
 
 systemctl daemon-reload

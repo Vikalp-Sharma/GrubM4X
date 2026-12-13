@@ -62,7 +62,8 @@ What [`install.sh`](install.sh) does:
 2. Installs `grubm4x.efi`, `Car-1.png`, `Car-2.png`, and `grubm4x.cfg` into `/boot/efi/EFI/GrubM4X/`.
 3. Installs [`sync.sh`](sync.sh) to `/usr/local/sbin/grubm4x-sync`, kernel hook [`99z-grubm4x-sync.install`](hooks/99z-grubm4x-sync.install) to `/etc/kernel/install.d/`, and systemd units [`grubm4x-sync.path`](hooks/grubm4x-sync.path) + [`grubm4x-sync.service`](hooks/grubm4x-sync.service).
 4. Runs initial sync (`grubm4x-sync --force`): preserves `/etc/default/grub` and `/boot/efi/EFI/fedora/shim.efi`, generates lossless `.gm4x` caches, sets the latest Fedora kernel as default (`BLS` + `grubenv` + `grub.cfg`), configures silent zero-flash GRUB handoff, and places `grubm4x.efi` at `\EFI\fedora\shim.efi` so HP/Insyde firmware cannot skip it.
-5. Installs and activates the bundled **M4X Maximum Performance Mode** (`/etc/tuned/profiles/M4X`, `/usr/local/bin/m4x-perf`, AC/sleep/timer enforcers, plus the GNOME Shell Quick Settings Power Mode extension `m4x-power-mode@vikalp`).
+5. Installs and activates the bundled **M4X Maximum Performance Mode** (`/etc/tuned/profiles/M4X`, `/usr/local/bin/m4x-perf`, battery-tier/AC/sleep/timer enforcers, plus the GNOME Shell Quick Settings Power Mode extension `m4x-power-mode@vikalp`).
+6. Installs and activates the bundled **GrubM4X OLED Display Calibration** (`/usr/local/bin/m4x-oled`, user systemd unit `m4x-oled.service`, and EDID-adapted 1024-entry VCGT ICC profile via `colord` / DRM `GAMMA_LUT`).
 
 ---
 
@@ -100,6 +101,26 @@ sudo m4x-perf disable   # Restore balanced profile and automatic fan/GPU curves
 
 ---
 
+## GrubM4X OLED Display Calibration
+
+Bundled in [`m4x-oled/`](m4x-oled/) inside **GrubM4X** and installed automatically by [`install.sh`](install.sh), [`m4x-oled`](m4x-oled/m4x-oled.py) calibrates the built-in IPS laptop panel (`eDP-1`) toward an OLED-like contrast and tone response without clipping highlights:
+
+- **Live EDID Colorimetry**: Reads the display's hardware EDID primaries and generates spec-compliant ICC v4.3 profiles (`Bradford` D50-adapted `rXYZ`/`gXYZ`/`bXYZ`/`wtpt`/`chad`).
+- **1024-Entry Hardware VCGT LUT**: Pushes a monotonic 16-bit per-channel lookup table into Intel `i915` CRTC `GAMMA_LUT` via `colord`, suppressing near-black IPS backlight haze, deepening shadows, boosting mid-tone punch, and keeping clean neutral whites.
+- **Persistent Session Auto-Apply**: `m4x-oled.service` re-applies the active preset automatically after `gsd-color` on desktop login.
+
+Manage presets anytime:
+
+```bash
+m4x-oled status           # Show EDID primaries, active ICC profile & live DRM GAMMA_LUT
+m4x-oled set oled         # Balanced OLED-like IPS profile (default)
+m4x-oled set oled-vivid   # Deeper shadow crush & punchier mid-contrast
+m4x-oled set oled-cinema  # Dark-room BT.1886-style tone curve
+m4x-oled off              # Restore the stock auto-EDID profile
+```
+
+---
+
 ## Configuration
 
 Edit `/boot/efi/EFI/GrubM4X/grubm4x.cfg` (or [`grubm4x.cfg`](grubm4x.cfg) before installing):
@@ -128,6 +149,9 @@ GrubM4X/
 │   ├── 99z-grubm4x-sync.install # Kernel add/remove auto-sync hook
 │   ├── grubm4x-sync.path        # Watches shim.efi, BLS entries & grub config
 │   └── grubm4x-sync.service     # Oneshot sync unit
+├── m4x-oled/
+│   ├── m4x-oled.py              # EDID-adapted 1024-step OLED VCGT ICC calibrator
+│   └── m4x-oled.service         # User systemd unit re-applying calibration on login
 ├── m4x-performance/
 │   ├── gnome-extension/         # GNOME Quick Settings Power Mode "M4X" extension
 │   │   ├── metadata.json

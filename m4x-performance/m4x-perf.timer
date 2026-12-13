@@ -1,5 +1,5 @@
 [Unit]
-Description=Re-enforce M4X Fans, RAPL & Clocks Every 60s
+Description=Re-enforce M4X battery tier, fans, RAPL & clocks every 60s
 ConditionPathExists=/etc/tuned/m4x-mode.enabled
 
 [Timer]

@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply GrubM4X OLED-calibrated ICC profile to IPS display
+After=graphical-session.target org.gnome.SettingsDaemon.Color.service
+Wants=org.gnome.SettingsDaemon.Color.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/m4x-oled ensure
+
+[Install]
+WantedBy=graphical-session.target
