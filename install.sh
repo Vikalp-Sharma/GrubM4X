@@ -117,6 +117,7 @@ if [ -d "${SRC_DIR}/m4x-performance" ]; then
     install -d -m 0755 "${M4X_EXT_DIR}"
     install -m 0644 "${SRC_DIR}/m4x-performance/gnome-extension/metadata.json" "${M4X_EXT_DIR}/metadata.json"
     install -m 0644 "${SRC_DIR}/m4x-performance/gnome-extension/extension.js" "${M4X_EXT_DIR}/extension.js"
+    install -m 0644 "${SRC_DIR}/m4x-performance/gnome-extension/stylesheet.css" "${M4X_EXT_DIR}/stylesheet.css"
 
     run_target_user gnome-extensions enable "${M4X_EXT_UUID}" >/dev/null 2>&1 || true
     run_target_user python3 - "${M4X_EXT_UUID}" <<'PY' >/dev/null 2>&1 || true

@@ -89,7 +89,7 @@ Bundled in [`m4x-performance/`](m4x-performance/) and installed automatically by
 - **Fans & Thermals**: Forces all ACPI `Fan` cooling stages to `max_state`, sets ACPI thermal zone policy to `user_space` (preserving hardware critical shutdown trips), clears `TCC Offset` (`0`), disables `intel_powerclamp`, and probes `hwmon` PWM override (`0`) where supported.
 - **CPU & Power Limits**: Activates TuneD profile `M4X` (`governor=performance`, `EPP=performance`, `energy_perf_bias=0`, `min_perf_pct=100`, `max_perf_pct=100`, `no_turbo=0`, `hwp_dynamic_boost=1`, `platform_profile=performance`) and unlocks Intel RAPL MSR + MMIO limits (`25W` PL1 / `44W` PL2 where firmware permits).
 - **GPUs, Storage & Buses**: Pins Intel `i915` GPU min/boost clocks to `gt_RP0_freq_mhz`, sets AMD `amdgpu` DPM to `performance`/`high`, sets SATA ALPM to `max_performance`, tunes disk queues (`mq-deadline`/`bfq`, `read_ahead_kb=4096`), disables PCI/USB/audio/Wi-Fi runtime power saving, and enforces persistence across AC/battery plug events, suspend/resume, and 60s watchdog ticks.
-- **GNOME Quick Settings UI**: Installs the bundled `m4x-power-mode@vikalp` extension so **M4X** appears at the top of GNOME's Power Mode popup above `Performance`, `Balanced`, and `Power Saver` (`com.redhat.tuned.control` D-Bus).
+- **GNOME Quick Settings UI**: Installs the bundled `m4x-power-mode@vikalp` extension so **M4X** appears at the top of GNOME's Power Mode popup above `Performance`, `Balanced`, and `Power Saver` (`com.redhat.tuned.control` D-Bus), with live battery-tier colors in the Power Mode toggle & popup (`>15%`/AC green, `<=15%` yellow, `<=10%` red).
 
 Manage anytime:
 
@@ -155,7 +155,8 @@ GrubM4X/
 ├── m4x-performance/
 │   ├── gnome-extension/         # GNOME Quick Settings Power Mode "M4X" extension
 │   │   ├── metadata.json
-│   │   └── extension.js
+│   │   ├── extension.js
+│   │   └── stylesheet.css
 │   ├── m4x-perf.sh              # M4X max performance & fan controller CLI
 │   ├── tuned.conf               # TuneD `M4X` profile definition
 │   ├── script.sh                # TuneD profile start/stop/verify hook

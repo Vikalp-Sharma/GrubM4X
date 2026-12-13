@@ -1,0 +1,134 @@
+/* M4X Power Mode Quick Settings tier colors:
+ *   >15% / AC : green  (full speed)
+ *   <=15%     : yellow (medium battery-saver)
+ *   <=10%     : red    (low power emergency)
+ */
+
+/* --- GREEN (>15% battery or AC) --- */
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle:checked,
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle:focus:checked {
+    color: #ffffff;
+    background-color: #26a269;
+}
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle:checked:hover,
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle:focus:hover:checked {
+    background-color: #2ec27e;
+}
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle:checked:active,
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle:active:focus:checked {
+    background-color: #1c8553;
+}
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle-menu-button:checked,
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle-menu-button:checked:focus {
+    color: #ffffff;
+    background-color: #1f8d5b;
+}
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle-menu-button:checked:hover,
+.quick-toggle-has-menu.m4x-tier-green .quick-toggle-menu-button:checked:focus:hover {
+    background-color: #26a269;
+}
+.quick-toggle-has-menu.m4x-tier-green:checked .quick-toggle-separator {
+    background-color: rgba(255, 255, 255, 0.32);
+}
+.quick-toggle-menu-container.m4x-tier-green .quick-toggle-menu .header .icon.active {
+    background-color: #26a269;
+    color: #ffffff;
+}
+.quick-toggle-menu-container.m4x-tier-green .m4x-menu-item {
+    background-color: rgba(38, 162, 105, 0.26);
+}
+.quick-toggle-menu-container.m4x-tier-green .m4x-menu-item:hover {
+    background-color: rgba(46, 194, 126, 0.36);
+}
+.quick-toggle-menu-container.m4x-tier-green .m4x-menu-item StIcon {
+    color: #33d17a;
+}
+.m4x-indicator-green {
+    color: #33d17a;
+}
+
+/* --- YELLOW (<=15% on battery) --- */
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle:checked,
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle:focus:checked {
+    color: #1a1400;
+    background-color: #e5a50a;
+}
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle:checked:hover,
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle:focus:hover:checked {
+    background-color: #f5c211;
+}
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle:checked:active,
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle:active:focus:checked {
+    background-color: #c88a04;
+}
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle-menu-button:checked,
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle-menu-button:checked:focus {
+    color: #1a1400;
+    background-color: #cf9106;
+}
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle-menu-button:checked:hover,
+.quick-toggle-has-menu.m4x-tier-yellow .quick-toggle-menu-button:checked:focus:hover {
+    background-color: #e5a50a;
+}
+.quick-toggle-has-menu.m4x-tier-yellow:checked .quick-toggle-separator {
+    background-color: rgba(26, 20, 0, 0.28);
+}
+.quick-toggle-menu-container.m4x-tier-yellow .quick-toggle-menu .header .icon.active {
+    background-color: #e5a50a;
+    color: #1a1400;
+}
+.quick-toggle-menu-container.m4x-tier-yellow .m4x-menu-item {
+    background-color: rgba(229, 165, 10, 0.28);
+}
+.quick-toggle-menu-container.m4x-tier-yellow .m4x-menu-item:hover {
+    background-color: rgba(245, 194, 17, 0.38);
+}
+.quick-toggle-menu-container.m4x-tier-yellow .m4x-menu-item StIcon {
+    color: #f6d32d;
+}
+.m4x-indicator-yellow {
+    color: #f6d32d;
+}
+
+/* --- RED (<=10% on battery) --- */
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle:checked,
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle:focus:checked {
+    color: #ffffff;
+    background-color: #c01c28;
+}
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle:checked:hover,
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle:focus:hover:checked {
+    background-color: #e01b24;
+}
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle:checked:active,
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle:active:focus:checked {
+    background-color: #9a1620;
+}
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle-menu-button:checked,
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle-menu-button:checked:focus {
+    color: #ffffff;
+    background-color: #a51d2d;
+}
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle-menu-button:checked:hover,
+.quick-toggle-has-menu.m4x-tier-red .quick-toggle-menu-button:checked:focus:hover {
+    background-color: #c01c28;
+}
+.quick-toggle-has-menu.m4x-tier-red:checked .quick-toggle-separator {
+    background-color: rgba(255, 255, 255, 0.32);
+}
+.quick-toggle-menu-container.m4x-tier-red .quick-toggle-menu .header .icon.active {
+    background-color: #c01c28;
+    color: #ffffff;
+}
+.quick-toggle-menu-container.m4x-tier-red .m4x-menu-item {
+    background-color: rgba(192, 28, 40, 0.30);
+}
+.quick-toggle-menu-container.m4x-tier-red .m4x-menu-item:hover {
+    background-color: rgba(224, 27, 36, 0.42);
+}
+.quick-toggle-menu-container.m4x-tier-red .m4x-menu-item StIcon {
+    color: #ff5a5f;
+}
+.m4x-indicator-red {
+    color: #ff5a5f;
+}
